@@ -1,0 +1,395 @@
+[
+    {
+        "id": "f8c09762f09ba413",
+        "type": "tab",
+        "label": "Smart Parking",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "300583c9be4bb387",
+        "type": "mqtt in",
+        "z": "f8c09762f09ba413",
+        "name": "parking in",
+        "topic": "najah/parking/A/#",
+        "qos": "1",
+        "datatype": "auto",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 440,
+        "wires": [
+            [
+                "c5922fb81ae065af",
+                "8661f0e193eef278"
+            ]
+        ]
+    },
+    {
+        "id": "c5922fb81ae065af",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "Free Spots",
+        "func": "// Count the free spots from the last status of P1 and P2\nconst spot = msg.topic.split(\"/\").pop();\nif (spot !== \"P1\" && spot !== \"P2\") return null;\n\nlet spots = flow.get(\"spots\") || {};\nspots[spot] = msg.payload;\nflow.set(\"spots\", spots);\n\nconst free = Object.values(spots).filter(s => s === \"free\").length;\n\n// Show the count under this node in the editor\nnode.status({ fill: free > 0 ? \"green\" : \"red\", shape: \"dot\", text: free + \" free\" });\n\nreturn { payload: free, spots: spots };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 380,
+        "wires": [
+            [
+                "205b3ef6abc9dd7c"
+            ]
+        ]
+    },
+    {
+        "id": "205b3ef6abc9dd7c",
+        "type": "ui-gauge",
+        "z": "f8c09762f09ba413",
+        "name": "Parking",
+        "group": "76515e562411c10d",
+        "order": 1,
+        "value": "payload",
+        "valueType": "msg",
+        "width": 6,
+        "height": 3,
+        "gtype": "gauge-half",
+        "gstyle": "needle",
+        "title": "Free spots",
+        "alwaysShowTitle": false,
+        "floatingTitlePosition": "top-left",
+        "units": "Spots",
+        "icon": "",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#ea5353",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "1",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "2",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            }
+        ],
+        "min": 0,
+        "max": "2",
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 800,
+        "y": 380,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "8661f0e193eef278",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "route",
+        "func": "// Send each message to its widget, with a clear word to display\nconst t = msg.topic.split(\"/\").pop();\n\nif (t === \"P1\" || t === \"P2\") {\n    if (msg.payload === \"occupied\") msg.payload = \"Occupied\";\n    else if (msg.payload === \"free\") msg.payload = \"Free\";\n    else msg.payload = \"Unknown\";\n    return t === \"P1\" ? [msg, null, null] : [null, msg, null];\n}\n\nif (t === \"gate\") {\n    // only \"opened\" means the gate is open; closed, full and denied all mean closed\n    msg.payload = (msg.payload === \"opened\") ? \"Open\" : \"Closed\";\n    return [null, null, msg];\n}\n\nreturn null;",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 520,
+        "wires": [
+            [
+                "a1p1state0000001"
+            ],
+            [
+                "a1p2state0000002"
+            ],
+            [
+                "a1gatestate00003"
+            ]
+        ]
+    },
+    {
+        "id": "011cc36eed9739f6",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 2,
+        "width": 3,
+        "height": 0,
+        "name": "P1",
+        "label": "Parking P1",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 480,
+        "wires": []
+    },
+    {
+        "id": "915ff69f7cd15434",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 3,
+        "width": 3,
+        "height": 0,
+        "name": "P2",
+        "label": "Parking P2",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "af77ec0480644a47",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 4,
+        "width": 6,
+        "height": 0,
+        "name": "Gate",
+        "label": "Gate",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 560,
+        "wires": []
+    },
+    {
+        "id": "783f59c5e7d0fe50",
+        "type": "mqtt-broker",
+        "name": "Local Mosquitto",
+        "broker": "localhost",
+        "port": 1883,
+        "clientid": "node-red-parking",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "76515e562411c10d",
+        "type": "ui-group",
+        "name": "Parking lot A",
+        "page": "e21df9238e4cd046",
+        "width": 6,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "20c3c1193b085206",
+        "type": "ui-base",
+        "name": "Smart Parking",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "e21df9238e4cd046",
+        "type": "ui-page",
+        "name": "Parking lot A",
+        "ui": "20c3c1193b085206",
+        "path": "/parking",
+        "icon": "home",
+        "layout": "grid",
+        "theme": "818cd265176a6f0f",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "tabs": [],
+        "untabbedGroups": "tabs",
+        "order": 1,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "818cd265176a6f0f",
+        "type": "ui-theme",
+        "name": "Default Theme",
+        "colors": {
+            "surface": "#fcfcfd",
+            "primary": "#0d74ce",
+            "bgPage": "#f9f9fb",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d9d9e0"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "4px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "67b3ab24e520bcb0",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@flowfuse/node-red-dashboard": "1.38.0"
+        }
+    },
+    {
+        "id": "a1p1state0000001",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "P1 state",
+        "func": "// Show the spot's state under this node in the editor\nconst color = msg.payload === \"Occupied\" ? \"red\" : msg.payload === \"Free\" ? \"green\" : \"grey\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 480,
+        "wires": [
+            [
+                "011cc36eed9739f6"
+            ]
+        ]
+    },
+    {
+        "id": "a1p2state0000002",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "P2 state",
+        "func": "// Show the spot's state under this node in the editor\nconst color = msg.payload === \"Occupied\" ? \"red\" : msg.payload === \"Free\" ? \"green\" : \"grey\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 520,
+        "wires": [
+            [
+                "915ff69f7cd15434"
+            ]
+        ]
+    },
+    {
+        "id": "a1gatestate00003",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "Gate state",
+        "func": "// Show the gate's state under this node in the editor\nconst color = msg.payload === \"Open\" ? \"green\" : \"red\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 560,
+        "wires": [
+            [
+                "af77ec0480644a47"
+            ]
+        ]
+    }
+]

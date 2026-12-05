@@ -1,0 +1,454 @@
+[
+    {
+        "id": "f8c09762f09ba413",
+        "type": "tab",
+        "label": "Smart Parking",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "300583c9be4bb387",
+        "type": "mqtt in",
+        "z": "f8c09762f09ba413",
+        "name": "parking in",
+        "topic": "najah/parking/A/#",
+        "qos": "1",
+        "datatype": "auto",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 440,
+        "wires": [
+            [
+                "c5922fb81ae065af",
+                "8661f0e193eef278"
+            ]
+        ]
+    },
+    {
+        "id": "30264f81317b9137",
+        "type": "debug",
+        "z": "f8c09762f09ba413",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 740,
+        "y": 340,
+        "wires": []
+    },
+    {
+        "id": "c5922fb81ae065af",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "Free Spots",
+        "func": "const spot = msg.topic.split(\"/\").pop();\nif (spot !== \"P1\" && spot !== \"P2\") return null;\n\nlet spots = flow.get(\"spots\") || {};\nspots[spot] = msg.payload;\nflow.set(\"spots\", spots);\n\nconst free = Object.values(spots).filter(s => s === \"free\").length;\nreturn { payload: free, spots: spots };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 440,
+        "wires": [
+            [
+                "4fdd21314fbe26cc",
+                "205b3ef6abc9dd7c"
+            ]
+        ]
+    },
+    {
+        "id": "205b3ef6abc9dd7c",
+        "type": "ui-gauge",
+        "z": "f8c09762f09ba413",
+        "name": "Parking",
+        "group": "76515e562411c10d",
+        "order": 2,
+        "value": "payload",
+        "valueType": "msg",
+        "width": 3,
+        "height": 3,
+        "gtype": "gauge-half",
+        "gstyle": "needle",
+        "title": "Free spots",
+        "alwaysShowTitle": false,
+        "floatingTitlePosition": "top-left",
+        "units": "Spots",
+        "icon": "",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#ea5353",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "1",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "2",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            }
+        ],
+        "min": 0,
+        "max": "2",
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 560,
+        "y": 340,
+        "wires": [
+            [
+                "30264f81317b9137"
+            ]
+        ]
+    },
+    {
+        "id": "8661f0e193eef278",
+        "type": "function",
+        "z": "f8c09762f09ba413",
+        "name": "route",
+        "func": "const t = msg.topic.split(\"/\").pop();\nif (t === \"P1\") return [msg, null, null];\nif (t === \"P2\") return [null, msg, null];\nif (t === \"gate\") return [null, null, msg];\nreturn null;",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 520,
+        "wires": [
+            [
+                "011cc36eed9739f6"
+            ],
+            [
+                "915ff69f7cd15434"
+            ],
+            [
+                "af77ec0480644a47"
+            ]
+        ]
+    },
+    {
+        "id": "011cc36eed9739f6",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 4,
+        "width": 0,
+        "height": 0,
+        "name": "P1",
+        "label": "P1",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 530,
+        "y": 480,
+        "wires": []
+    },
+    {
+        "id": "915ff69f7cd15434",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 3,
+        "width": 0,
+        "height": 0,
+        "name": "P2",
+        "label": "P2",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 530,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "af77ec0480644a47",
+        "type": "ui-text",
+        "z": "f8c09762f09ba413",
+        "group": "76515e562411c10d",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "name": "Gate",
+        "label": "Gate",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 530,
+        "y": 560,
+        "wires": []
+    },
+    {
+        "id": "e45c8d06b5a30a7a",
+        "type": "ui-notification",
+        "z": "f8c09762f09ba413",
+        "ui": "20c3c1193b085206",
+        "position": "top center",
+        "colorDefault": true,
+        "color": "#000000",
+        "displayTime": "5",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Close",
+        "allowConfirm": false,
+        "confirmText": "Confirm",
+        "showInput": false,
+        "inputType": "text",
+        "inputLabel": "",
+        "raw": false,
+        "className": "",
+        "name": "",
+        "x": 1010,
+        "y": 440,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "e97370594eef63cb",
+        "type": "change",
+        "z": "f8c09762f09ba413",
+        "name": "",
+        "rules": [
+            {
+                "t": "set",
+                "p": "payload",
+                "pt": "msg",
+                "to": "Parking is FULL",
+                "tot": "str"
+            }
+        ],
+        "action": "",
+        "property": "",
+        "from": "",
+        "to": "",
+        "reg": false,
+        "x": 780,
+        "y": 440,
+        "wires": [
+            [
+                "e45c8d06b5a30a7a"
+            ]
+        ]
+    },
+    {
+        "id": "12c7a7f2f9bf638d",
+        "type": "switch",
+        "z": "f8c09762f09ba413",
+        "name": "",
+        "property": "payload",
+        "propertyType": "msg",
+        "rules": [
+            {
+                "t": "eq",
+                "v": "0",
+                "vt": "num"
+            }
+        ],
+        "checkall": "true",
+        "repair": false,
+        "outputs": 1,
+        "x": 630,
+        "y": 440,
+        "wires": [
+            [
+                "e97370594eef63cb"
+            ]
+        ]
+    },
+    {
+        "id": "4fdd21314fbe26cc",
+        "type": "rbe",
+        "z": "f8c09762f09ba413",
+        "name": "",
+        "func": "rbe",
+        "gap": "",
+        "start": "",
+        "inout": "out",
+        "septopics": true,
+        "property": "payload",
+        "topi": "topic",
+        "x": 510,
+        "y": 440,
+        "wires": [
+            [
+                "12c7a7f2f9bf638d"
+            ]
+        ]
+    },
+    {
+        "id": "783f59c5e7d0fe50",
+        "type": "mqtt-broker",
+        "name": "Local Mosquitto",
+        "broker": "localhost",
+        "port": 1883,
+        "clientid": "node-red-parking",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "76515e562411c10d",
+        "type": "ui-group",
+        "name": "Parking lot A",
+        "page": "e21df9238e4cd046",
+        "width": 6,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "20c3c1193b085206",
+        "type": "ui-base",
+        "name": "Smart Parking",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "e21df9238e4cd046",
+        "type": "ui-page",
+        "name": "Parking lot A",
+        "ui": "20c3c1193b085206",
+        "path": "/parking",
+        "icon": "home",
+        "layout": "grid",
+        "theme": "818cd265176a6f0f",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "tabs": [],
+        "untabbedGroups": "tabs",
+        "order": 1,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "818cd265176a6f0f",
+        "type": "ui-theme",
+        "name": "Default Theme",
+        "colors": {
+            "surface": "#fcfcfd",
+            "primary": "#0d74ce",
+            "bgPage": "#f9f9fb",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d9d9e0"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "4px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "67b3ab24e520bcb0",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@flowfuse/node-red-dashboard": "1.38.0"
+        }
+    }
+]
