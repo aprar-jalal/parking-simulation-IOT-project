@@ -114,14 +114,19 @@ void connectMQTT()
   }
 }
 
-bool publishSpot(int i, const char *status)
+bool publishSpot(int i, const char *status, float distance)
 {
   String topic = String(TOPIC_BASE) + "/" + SPOT_IDS[i];
-  bool ok = mqttClient.publish(topic.c_str(), status, true);
+  // {"status":"occupied","distance":42.5}   (distance = null when there is no echo)
+  String json = "{\"status\":\"" + String(status) + "\",\"distance\":";
+  json += (distance < 0) ? "null" : String(distance, 1);
+  json += "}";
+
+  bool ok = mqttClient.publish(topic.c_str(), json.c_str(), true);
   Serial.print("MQTT publish ");
   Serial.print(topic);
   Serial.print(" = ");
-  Serial.print(status);
+  Serial.print(json);
   Serial.println(ok ? " (ok)" : " (FAILED)");
   return ok;
 }
@@ -185,7 +190,7 @@ void readSpots()
     // Publish only when the status changes
     if (strcmp(status, publishedStatus[i]) != 0 && mqttClient.connected())
     {
-      if (publishSpot(i, status))
+      if (publishSpot(i, status, distance))
       {
         publishedStatus[i] = status;
       }
@@ -237,13 +242,24 @@ bool isAllowed(String uid)
 }
 
 // ================= Gate =================
-void openGate()
+// {"result":"opened","uid":"01:02:03:04"}   (no uid for "closed")
+void publishGate(const char *result, String uid = "")
+{
+  String json = "{\"result\":\"" + String(result) + "\"";
+  if (uid != "")
+    json += ",\"uid\":\"" + uid + "\"";
+  json += "}";
+  mqttClient.publish(GATE_TOPIC, json.c_str());
+  Serial.print("MQTT gate = ");
+  Serial.println(json);
+}
+void openGate(String uid)
 {
   gateServo.write(GATE_OPEN);
   gateIsOpen = true;
   gateOpenedAt = millis();
   Serial.println("Gate OPEN");
-  mqttClient.publish(GATE_TOPIC, "opened");
+  publishGate("opened", uid);
 }
 
 void closeGate()
@@ -251,7 +267,7 @@ void closeGate()
   gateServo.write(GATE_CLOSED);
   gateIsOpen = false;
   Serial.println("Gate CLOSED");
-  mqttClient.publish(GATE_TOPIC, "closed");
+  publishGate("closed");
 }
 
 void handleCard(String uid)
@@ -262,7 +278,7 @@ void handleCard(String uid)
   if (!isAllowed(uid))
   {
     Serial.println("Access denied - gate stays closed");
-    mqttClient.publish(GATE_TOPIC, "denied");
+    publishGate("denied", uid);
     return;
   }
 
@@ -272,12 +288,12 @@ void handleCard(String uid)
     Serial.print("Access granted - ");
     Serial.print(freeSpots);
     Serial.println(" free spot(s)");
-    openGate();
+    openGate(uid);
   }
   else
   {
     Serial.println("Parking is FULL - gate stays closed");
-    mqttClient.publish(GATE_TOPIC, "full");
+    publishGate("full", uid);
   }
 }
 
@@ -343,7 +359,7 @@ void setup()
   connectWiFi();
   mqttClient.setServer(MQTT_HOST, MQTT_PORT);
   connectMQTT();
-  mqttClient.publish(GATE_TOPIC, "closed");
+  publishGate("closed");
 }
 
 void loop()

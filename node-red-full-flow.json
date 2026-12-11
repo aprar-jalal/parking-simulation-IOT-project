@@ -1,0 +1,1229 @@
+[
+    {
+        "id": "e868dae55727831c",
+        "type": "tab",
+        "label": "Website",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "b802dff471accb24",
+        "type": "inject",
+        "z": "e868dae55727831c",
+        "name": "on deploy",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "1",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 120,
+        "y": 60,
+        "wires": [
+            [
+                "9e0c9a328094de24"
+            ]
+        ]
+    },
+    {
+        "id": "9e0c9a328094de24",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "fixed",
+        "sql": "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, password TEXT NOT NULL, role TEXT NOT NULL, created TEXT)",
+        "name": "create users table",
+        "x": 330,
+        "y": 60,
+        "wires": [
+            [
+                "1c363065c3fdbdeb"
+            ]
+        ]
+    },
+    {
+        "id": "1c363065c3fdbdeb",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "fixed",
+        "sql": "CREATE TABLE IF NOT EXISTS occupancy(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, hour INTEGER, free INTEGER)",
+        "name": "create occupancy table",
+        "x": 560,
+        "y": 60,
+        "wires": [
+            [
+                "1aabad8c15311662"
+            ]
+        ]
+    },
+    {
+        "id": "1aabad8c15311662",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "default admin",
+        "func": "const salt = crypto.randomBytes(16).toString(\"hex\");\nmsg.params = {\n    $u: \"admin\",\n    $p: salt + \":\" + crypto.scryptSync(\"admin123\", salt, 64).toString(\"hex\"),\n    $r: \"admin\",\n    $t: new Date().toISOString()\n};\nnode.warn(\"Default admin ready: admin / admin123. Create your own admin account, then delete this one.\");\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 780,
+        "y": 60,
+        "wires": [
+            [
+                "724bedc3112fcd54"
+            ]
+        ]
+    },
+    {
+        "id": "724bedc3112fcd54",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "INSERT OR IGNORE INTO users(username,password,role,created) VALUES($u,$p,$r,$t)",
+        "name": "insert admin if missing",
+        "x": 990,
+        "y": 60,
+        "wires": [
+            [
+                "a33f87dc4219ef8b"
+            ]
+        ]
+    },
+    {
+        "id": "a33f87dc4219ef8b",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "database ready",
+        "func": "global.set(\"dbReady\", true);\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1190,
+        "y": 60,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "0ac420cf99234ad0",
+        "type": "mqtt in",
+        "z": "e868dae55727831c",
+        "name": "parking in (web)",
+        "topic": "najah/parking/A/#",
+        "qos": "1",
+        "datatype": "auto",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 140,
+        "wires": [
+            [
+                "2f696fefadb4fb32",
+                "47989247840ceba9",
+                "7795fd90784d4329"
+            ]
+        ]
+    },
+    {
+        "id": "2f696fefadb4fb32",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "store state",
+        "func": "const key = msg.topic.split(\"/\").pop();\nlet s = flow.get(\"state\") || { P1: \"unknown\", P2: \"unknown\", gate: \"-\", device: \"unknown\", updated: null, log: [] };\n\nif (key === \"P1\" || key === \"P2\") s[key] = msg.payload;\nelse if (key === \"gate\") s.gate = msg.payload;\nelse if (key === \"device\") s.device = msg.payload;\nelse return null;\n\ns.updated = new Date().toISOString();\ns.log.unshift({ t: s.updated, k: key, v: msg.payload });\ns.log = s.log.slice(0, 20);\nflow.set(\"state\", s);\n\n// save how many spots were free, so the recommendation can learn the busy hours\nif (global.get(\"dbReady\") && (key === \"P1\" || key === \"P2\") && s.P1 !== \"unknown\" && s.P2 !== \"unknown\") {\n    const free = [\"P1\", \"P2\"].filter(k => s[k] === \"free\").length;\n    return { payload: \"\", params: { $ts: s.updated, $hour: new Date().getHours(), $free: free } };\n}\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 140,
+        "wires": [
+            [
+                "688067462b5b3c82"
+            ]
+        ]
+    },
+    {
+        "id": "688067462b5b3c82",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "INSERT INTO occupancy(ts,hour,free) VALUES($ts,$hour,$free)",
+        "name": "save occupancy",
+        "x": 600,
+        "y": 140,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "341482a016a546b5",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/login",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 230,
+        "wires": [
+            [
+                "13a3426239013518"
+            ]
+        ]
+    },
+    {
+        "id": "13a3426239013518",
+        "type": "template",
+        "z": "e868dae55727831c",
+        "name": "login page",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "plain",
+        "template": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Sign in - Smart parking</title>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0e1620;--tx:#e6edf5;--mu:#8fa3b8;--ok:#37d67a;--no:#ff5a4d;--ac:#4cc3ff;color-scheme:dark}\n*{box-sizing:border-box}\nbody{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--tx);font:15px/1.45 \"IBM Plex Sans Arabic\",system-ui,sans-serif;padding:16px}\nform{width:100%;max-width:340px;background:#101822;border:1px solid #2a3948;border-radius:12px;padding:24px}\nh1{font-size:20px;margin:0 0 4px}p{margin:0 0 16px;color:var(--mu);font-size:13.5px}\nlabel{display:block;font-size:13px;color:var(--mu);margin:12px 0 4px}\ninput{width:100%;font:inherit;color:var(--tx);background:#1b2836;border:1px solid #33475b;border-radius:6px;padding:9px 10px}\nbutton{width:100%;margin-top:18px;font:inherit;font-weight:600;color:#06121c;background:var(--ac);border:0;border-radius:6px;padding:10px;cursor:pointer}\n:focus-visible{outline:2px solid var(--ac);outline-offset:2px}\n.err{display:none;margin:0 0 4px;padding:8px 10px;border:1px solid #6b3430;border-radius:6px;color:#ffb3ab;font-size:13px}\n.note{margin:16px 0 0;font-size:12.5px}\n</style></head>\n<body>\n<form method=\"post\" action=\"/login\">\n  <h1>Smart parking</h1>\n  <p>Engineering lot. Sign in with your university account.</p>\n  <div class=\"err\" id=\"err\" role=\"alert\"></div>\n  <label for=\"u\">Username</label>\n  <input id=\"u\" name=\"username\" autocomplete=\"username\" required autofocus>\n  <label for=\"p\">Password</label>\n  <input id=\"p\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>\n  <button type=\"submit\">Sign in</button>\n  <p class=\"note\">No account yet? Ask the parking administrator to create one for you.</p>\n</form>\n<script>\nvar e = new URLSearchParams(location.search).get(\"e\");\nvar msg = {\"1\": \"Wrong username or password.\", \"2\": \"Too many attempts. Try again in 5 minutes.\"}[e];\nif (msg){ var b = document.getElementById(\"err\"); b.textContent = msg; b.style.display = \"block\"; }\n</script>\n</body></html>",
+        "output": "str",
+        "x": 330,
+        "y": 230,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "479bbd02ae111b0d",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/login",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 300,
+        "wires": [
+            [
+                "b807f87212b91edc"
+            ]
+        ]
+    },
+    {
+        "id": "b807f87212b91edc",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "read login form",
+        "func": "const b = msg.payload || {};\nconst u = String(b.username || \"\").trim().slice(0, 40);\nconst p = String(b.password || \"\").slice(0, 200);\nconst f = (flow.get(\"fails\") || {})[msg.req.ip];\nif (f && f.until > Date.now()) {\n    msg.statusCode = 302; msg.headers = { location: \"/login?e=2\" }; msg.payload = \"\";\n    return [null, msg];\n}\nmsg.cred = { u: u, p: p };\nmsg.params = { $u: u };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 300,
+        "wires": [
+            [
+                "236b4b5e2acd434c"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "236b4b5e2acd434c",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "SELECT username, password, role FROM users WHERE username = $u",
+        "name": "find user",
+        "x": 540,
+        "y": 300,
+        "wires": [
+            [
+                "eee6cf6d3527c72a"
+            ]
+        ]
+    },
+    {
+        "id": "eee6cf6d3527c72a",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "check password + start session",
+        "func": "const p = msg.cred.p;\nconst row = (Array.isArray(msg.payload) ? msg.payload : [])[0];\nlet ok = false;\ntry {\n    if (row) {\n        const parts = row.password.split(\":\");\n        const t = crypto.scryptSync(p, parts[0], 64);\n        ok = crypto.timingSafeEqual(t, Buffer.from(parts[1], \"hex\"));\n    } else {\n        crypto.scryptSync(p, \"0000000000000000\", 64);   // same work for unknown users\n    }\n} catch (e) { ok = false; }\n\nconst ip = msg.req.ip;\nconst fails = flow.get(\"fails\") || {};\nlet f = fails[ip] || { n: 0, until: 0 };\nif (f.until && f.until < Date.now()) f = { n: 0, until: 0 };\n\nif (!ok) {\n    f.n++;\n    if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }\n    fails[ip] = f; flow.set(\"fails\", fails);\n    msg.statusCode = 302; msg.headers = { location: \"/login?e=1\" }; msg.payload = \"\";\n    delete msg.cred;\n    return msg;\n}\n\ndelete fails[ip]; flow.set(\"fails\", fails);\nconst sid = crypto.randomBytes(24).toString(\"hex\");\nconst sessions = global.get(\"sessions\") || {};\nconst now = Date.now();\nfor (const k in sessions) if (sessions[k].exp < now) delete sessions[k];\nsessions[sid] = { u: row.username, r: row.role, exp: now + 8 * 3600 * 1000 };\nglobal.set(\"sessions\", sessions);\n\nmsg.cookies = { sid: { value: sid, httpOnly: true, sameSite: \"Lax\", path: \"/\", maxAge: 8 * 3600 * 1000 } };\nmsg.statusCode = 302; msg.headers = { location: \"/parking\" }; msg.payload = \"\";\ndelete msg.cred;\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 790,
+        "y": 300,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "78eef9fb4e208f37",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/logout",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 370,
+        "wires": [
+            [
+                "ec02c60af74eea64"
+            ]
+        ]
+    },
+    {
+        "id": "ec02c60af74eea64",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "end session",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst sessions = global.get(\"sessions\") || {};\nif (sid) delete sessions[sid];\nglobal.set(\"sessions\", sessions);\nmsg.cookies = { sid: { value: \"\", maxAge: 0, path: \"/\" } };\nmsg.statusCode = 302; msg.headers = { location: \"/login\" }; msg.payload = \"\";\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 370,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "76cb8aa9b19c3da4",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/parking",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 460,
+        "wires": [
+            [
+                "04c433f6475ed9fa"
+            ]
+        ]
+    },
+    {
+        "id": "04c433f6475ed9fa",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "signed in?",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 302; msg.headers = { location: \"/login\" }; msg.payload = \"\";\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 460,
+        "wires": [
+            [
+                "73554fe9b440778b"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "73554fe9b440778b",
+        "type": "template",
+        "z": "e868dae55727831c",
+        "name": "parking 3D page",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "plain",
+        "template": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>Smart parking, live 3D</title>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0e1620;--panel:rgba(16,24,34,.92);--tx:#e6edf5;--mu:#8fa3b8;--ok:#37d67a;--no:#ff5a4d;--wait:#f2b84b;--ac:#4cc3ff;color-scheme:dark}\nhtml,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 \"IBM Plex Sans Arabic\",system-ui,sans-serif;overflow:hidden}\n#c,#c canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}\n#p{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:320px;max-height:calc(100% - 24px - env(safe-area-inset-top,0px));overflow:auto;background:var(--panel);border:1px solid #2a3948;border-radius:10px;padding:14px}\nh1{font-size:17px;margin:0 0 2px}h2{font-size:13px;margin:14px 0 6px;color:var(--mu);font-weight:600}\n.m{color:var(--mu);margin:0;font-size:12.5px}\n#sl{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:10px}\n.s{border:1px solid #2a3948;border-top:3px solid var(--wait);border-radius:6px;padding:6px 8px;font-size:12px}\n.s.free{border-top-color:var(--ok)}.s.occupied{border-top-color:var(--no)}\n.s b{display:block;font-size:16px}.s span{color:var(--mu)}\n.card{border:1px solid #2a3948;border-left:4px solid var(--ok);border-radius:6px;padding:8px 10px;margin-top:10px}\n.card.none{border-left-color:var(--no)}\n.card b{display:block;font-size:15px}.card span{display:block;color:var(--mu);font-size:12.5px}\n.gate{border-left-color:var(--wait)}.gate.ok{border-left-color:var(--ok)}.gate.no{border-left-color:var(--no)}\n#who a{color:var(--ac);margin-left:8px}\n#lg{list-style:none;margin:10px 0 8px;padding:0;font-size:12.5px}\n#lg li{padding:3px 0;border-top:1px solid #223140;display:flex;gap:10px}\n#lg time{flex:none;width:68px;color:var(--mu);font-variant-numeric:tabular-nums}\n.ft{display:flex;justify-content:space-between;gap:8px;color:var(--mu);font-size:12px;margin-top:6px}\n.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6c7a89;margin-right:5px}\n.dot.on{background:var(--ok)}.dot.off{background:var(--no)}\n#tag{position:absolute;transform:translate(-50%,-100%);background:#0b121a;border:2px solid var(--wait);border-radius:6px;padding:3px 9px;font-weight:600;pointer-events:none;white-space:nowrap}\n#tag.ok{border-color:var(--ok);color:var(--ok)}#tag.no{border-color:var(--no);color:var(--no)}\n:focus-visible{outline:2px solid var(--ac);outline-offset:2px}\n@media(max-width:700px){#p{top:auto;right:8px;left:8px;width:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:44%}}\n@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}\n</style>\n</head>\n<body>\n<div id=\"c\"></div>\n<div id=\"tag\" hidden></div>\n<aside id=\"p\">\n<h1>Smart parking</h1>\n<p class=\"m\">Engineering lot, An-Najah. Live from the ESP32 sensors.</p>\n<p class=\"m\" id=\"who\"></p>\n<h2 id=\"cnt\">Waiting for data</h2>\n<div id=\"sl\"></div>\n<div class=\"card\" id=\"reco\"><b id=\"rMain\">Looking for a spot</b><span id=\"rSub\"></span><span id=\"rTime\"></span></div>\n<div class=\"card gate\" id=\"gate\"><b id=\"gMain\">No gate activity yet</b><span id=\"gSub\">Tap a card at the reader to see it here.</span></div>\n<ul id=\"lg\"></ul>\n<div class=\"ft\"><div><span class=\"dot\" id=\"dev\"></span><span id=\"devT\">Sensors unknown</span></div><div id=\"upd\">Not updated yet</div></div>\n<p class=\"m\" id=\"note\">Drag to rotate, scroll or pinch to zoom.</p>\n</aside>\n<script src=\"https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js\"></script>\n<script>\nvar $ = function(s){ return document.querySelector(s); };\nvar IDS = [\"P1\", \"P2\"];\nvar ST = {free: \"Free\", occupied: \"Occupied\", unknown: \"Unknown\"};\nvar GATE = {\n  opened: [\"Gate open\", \"Card accepted, the car can enter.\", \"ok\"],\n  closed: [\"Gate closed\", \"Waiting for the next card.\", \"\"],\n  denied: [\"Card denied\", \"This card is not on the allowed list.\", \"no\"],\n  full:   [\"Lot full\", \"Card accepted but there is no free spot.\", \"no\"]\n};\nvar hh = function(h){ return (h < 10 ? \"0\" : \"\") + h + \":00\"; };\n\n/* ---------------- side panel ---------------- */\nfunction panel(s){\n  var free = 0, html = \"\";\n  IDS.forEach(function(id){\n    var v = ST[s[id]] ? s[id] : \"unknown\";\n    if (v === \"free\") free++;\n    html += '<div class=\"s ' + v + '\"><b>' + id + '</b><span>' + ST[v] + '</span></div>';\n  });\n  $(\"#sl\").innerHTML = html;\n  $(\"#cnt\").textContent = free + \" of \" + IDS.length + \" spots free\";\n\n  var r = s.reco || {};\n  $(\"#reco\").className = \"card\" + (r.spot ? \"\" : \" none\");\n  if (r.spot){ $(\"#rMain\").textContent = \"Park in \" + r.spot; $(\"#rSub\").textContent = \"Closest free spot to the gate.\"; }\n  else { $(\"#rMain\").textContent = \"No free spot right now\";\n         $(\"#rSub\").textContent = r.best != null ? \"Try again around \" + hh(r.best) + \", usually the quietest time.\" : \"Check again in a few minutes.\"; }\n  $(\"#rTime\").textContent = r.best != null\n    ? \"Usually quietest around \" + hh(r.best) + \", busiest around \" + hh(r.busy) + \" (\" + r.samples + \" updates).\"\n    : \"Collecting data to recommend the best time to arrive.\";\n\n  if (s.me){\n    var w = $(\"#who\"); w.textContent = \"Signed in as \" + s.me.username + \" (\" + s.me.role + \")\";\n    if (s.me.role === \"admin\"){ var a = document.createElement(\"a\"); a.href = \"/admin\"; a.textContent = \"Manage users\"; w.appendChild(a); }\n    var d = document.createElement(\"a\"); d.href = \"/dashboard\"; d.textContent = \"Dashboard\"; w.appendChild(d);\n    var o = document.createElement(\"a\"); o.href = \"/logout\"; o.textContent = \"Log out\"; w.appendChild(o);\n  }\n  var g = GATE[s.gate];\n  if (g){ $(\"#gate\").className = \"card gate \" + g[2]; $(\"#gMain\").textContent = g[0]; $(\"#gSub\").textContent = g[1]; }\n\n  var on = s.device === \"online\";\n  $(\"#dev\").className = \"dot \" + (on ? \"on\" : (s.device === \"offline\" ? \"off\" : \"\"));\n  $(\"#devT\").textContent = on ? \"Sensors online\" : (s.device === \"offline\" ? \"Sensors offline\" : \"Sensors unknown\");\n\n  var ul = $(\"#lg\"); ul.innerHTML = \"\";\n  (s.log || []).slice(0, 6).forEach(function(e){\n    var li = document.createElement(\"li\");\n    var t = document.createElement(\"time\");\n    t.textContent = new Date(e.t).toLocaleTimeString([], {hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\"});\n    var d = document.createElement(\"span\");\n    d.textContent = e.k === \"gate\" ? (GATE[e.v] || [e.v])[0]\n                  : e.k === \"device\" ? (e.v === \"online\" ? \"Sensors came online\" : \"Sensors went offline\")\n                  : e.k + \" is now \" + e.v;\n    li.appendChild(t); li.appendChild(d); ul.appendChild(li);\n  });\n  if (s.updated){\n    var sec = Math.max(0, Math.round((Date.now() - new Date(s.updated)) / 1000));\n    $(\"#upd\").textContent = \"Updated \" + (sec < 60 ? sec + \" s ago\" : Math.round(sec / 60) + \" min ago\");\n  }\n}\n\n/* ---------------- 3D scene ---------------- */\nvar sync3D = function(){};\nif (typeof THREE === \"undefined\"){\n  $(\"#note\").textContent = \"The 3D view needs internet to load three.js. The live data above still works.\";\n} else {\nvar C = {free: 0x37d67a, unknown: 0xf2b84b, occupied: 0xff5a4d};\nvar renderer = new THREE.WebGLRenderer({antialias: true});\nrenderer.setPixelRatio(Math.min(devicePixelRatio, 2));\n$(\"#c\").appendChild(renderer.domElement);\nvar scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e1620); scene.fog = new THREE.Fog(0x0e1620, 45, 95);\nvar cam = new THREE.PerspectiveCamera(45, 1, .1, 120);\nvar th = -.6, ph = .9, R = innerWidth < 700 ? 38 : 26, tgt = new THREE.Vector3(-9, 0, 1);\nvar clamp = function(v, a, b){ return Math.max(a, Math.min(b, v)); };\nfunction setCam(){ cam.position.set(tgt.x + R*Math.sin(ph)*Math.sin(th), R*Math.cos(ph), tgt.z + R*Math.sin(ph)*Math.cos(th)); cam.lookAt(tgt); }\nfunction size(){ renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }\naddEventListener(\"resize\", size); size(); setCam();\nscene.add(new THREE.AmbientLight(0xffffff, .65));\nvar sun = new THREE.DirectionalLight(0xffffff, .8); sun.position.set(8, 14, 6); scene.add(sun);\nvar M = function(c, o){ return new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: .8}, o || {})); };\nvar box = function(w, h, d, c, x, y, z, p){ var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(c)); m.position.set(x, y, z); (p || scene).add(m); return m; };\n\nbox(70, .1, 44, 0x141c26, -5, -.06, 0);          // ground\nbox(7.3, .1, 7.2, 0x252f3b, -4.85, 0, .4);       // lot\nbox(10.5, .1, 3.2, 0x252f3b, -13.75, 0, 2);      // entrance road\nfor (var x = -17; x < -9; x += 1.6) box(.8, .02, .1, 0x8fa3b8, x, .06, 2);\n\nvar slots = [];\nfor (var i = 0; i < 3; i++) box(.06, .02, 3.2, 0xdfe6ee, -6.6 + i*2.2, .06, -1.2);\nfunction label(txt, x, z){\n  var cv = document.createElement(\"canvas\"); cv.width = 128; cv.height = 64;\n  var g = cv.getContext(\"2d\"); g.fillStyle = \"#dfe6ee\"; g.font = \"bold 44px sans-serif\"; g.textAlign = \"center\"; g.textBaseline = \"middle\"; g.fillText(txt, 64, 34);\n  var m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, .55), new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(cv), transparent: true}));\n  m.rotation.x = -Math.PI/2; m.position.set(x, .08, z); scene.add(m);\n}\nIDS.forEach(function(id, i){\n  var x = -5.5 + i*2.2;\n  var pl = new THREE.Mesh(new THREE.PlaneGeometry(2, 3), new THREE.MeshBasicMaterial({color: C.unknown, transparent: true, opacity: .35}));\n  pl.rotation.x = -Math.PI/2; pl.position.set(x, .07, -1.2); scene.add(pl);\n  label(id, x, .55);\n  slots.push({id: id, x: x, z: -1.2, st: \"unknown\", pl: pl, car: null});\n});\n\n// entrance barrier\nbox(.3, 1, .3, 0x394656, -8.4, .5, 3.55);\nvar arm = new THREE.Group(); arm.position.set(-8.4, .9, 3.55); scene.add(arm);\nbox(.1, .1, 3, 0xe5e9ee, 0, 0, -1.5, arm);\nfor (var j = 0; j < 3; j++) box(.11, .11, .3, 0xd9483b, 0, 0, -.5 - j*.9, arm);\nvar lamp = new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 12), M(0xff5a4d, {emissive: 0xff5a4d})); lamp.position.set(-8.4, 1.15, 3.55); scene.add(lamp);\nvar gateOpen = false, gateFlag = false;\nfunction setGate(o){ gateOpen = o; var c = o ? 0x37d67a : 0xff5a4d; lamp.material.color.set(c); lamp.material.emissive.set(c); }\n\n// RFID reader post at the gate\nbox(.12, 1.1, .12, 0x8aa0b5, -9.6, .55, 3.4);\nvar rd = box(.36, .26, .2, 0x1b2836, -9.6, 1.2, 3.4);\nvar rl = new THREE.Mesh(new THREE.BoxGeometry(.2, .06, .02), M(0x4cc3ff, {emissive: 0x4cc3ff})); rl.position.set(-9.6, 1.2, 3.29); scene.add(rl);\n\n// ultrasonic sensor above each spot, with its beam\nfunction beam(r, len, col, pos, target){\n  var g = new THREE.Group(); g.position.copy(pos);\n  var geo = new THREE.ConeGeometry(r, len, 24, 1, true); geo.translate(0, -len/2, 0); geo.rotateX(-Math.PI/2);\n  g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .12, side: THREE.DoubleSide, depthWrite: false})));\n  g.lookAt(target); scene.add(g);\n}\nslots.forEach(function(s){\n  box(.12, 2.1, .12, 0x8aa0b5, s.x, 1.05, -2.95);\n  box(.4, .22, .3, 0x1b2836, s.x, 2.1, -2.55);\n  beam(.9, 2.4, 0x4cc3ff, new THREE.Vector3(s.x, 2.1, -2.45), new THREE.Vector3(s.x, .1, -1.2));\n});\n\n// cars\nvar cars = [];\nfunction mkCar(i){\n  var g = new THREE.Group(), hue = (i*0.37 + .08) % 1;\n  box(1, .4, 2.1, new THREE.Color().setHSL(hue, .5, .5), 0, .35, 0, g);\n  box(.82, .34, 1, 0x1a2430, 0, .7, -.15, g);\n  box(.4, .12, .03, 0xffffff, 0, .3, 1.06, g);\n  [[-.5, .7], [.5, .7], [-.5, -.7], [.5, -.7]].forEach(function(p){ var w = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .14, 12), M(0x0b0f14)); w.rotation.z = Math.PI/2; w.position.set(p[0], .2, p[1]); g.add(w); });\n  var bb = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.3, 1.1, 2.4)), new THREE.LineBasicMaterial({color: 0xff5a4d}));\n  bb.position.y = .55; bb.visible = false; g.add(bb);\n  scene.add(g); var c = {g: g, bb: bb, path: [], speed: 4}; cars.push(c); return c;\n}\nfunction rm(c){ scene.remove(c.g); var k = cars.indexOf(c); if (k > -1) cars.splice(k, 1); }\n\n// floating tag at the gate\nvar tagEl = $(\"#tag\"), tagTimer = null;\nfunction tag(t, k){ tagEl.textContent = t; tagEl.className = k || \"\"; tagEl.hidden = false; clearTimeout(tagTimer); tagTimer = setTimeout(function(){ tagEl.hidden = true; }, 2500); }\n\n// live data -> scene\nvar first = true, lastT = null;\nsync3D = function(s){\n  slots.forEach(function(sl, i){\n    var v = ST[s[sl.id]] ? s[sl.id] : \"unknown\";\n    if (v === sl.st && !first) return;\n    sl.st = v; sl.pl.material.color.set(C[v]);\n    if (v === \"occupied\" && !sl.car){\n      var c = sl.car = mkCar(i);\n      if (first){ c.g.position.set(sl.x, 0, sl.z + .3); c.g.rotation.y = Math.PI; c.bb.visible = true; }\n      else {\n        c.g.position.set(-17, 0, 2); c.g.rotation.y = Math.PI/2;\n        c.path = [{x: sl.x, z: 2}, {x: sl.x, z: sl.z + .3, act: function(car){ car.bb.visible = true; }}];\n      }\n    } else if (v === \"free\" && sl.car){\n      var o = sl.car; sl.car = null; o.bb.visible = false;\n      o.path = [{x: sl.x, z: 2}, {x: -17, z: 2, act: rm}];\n    }\n  });\n  gateFlag = s.gate === \"opened\";\n  var log = s.log || [];\n  if (!first){\n    log.slice().reverse().forEach(function(e){\n      if (e.k === \"gate\" && lastT && e.t > lastT){\n        if (e.v === \"opened\") tag(\"Access granted\", \"ok\");\n        else if (e.v === \"denied\") tag(\"Card denied\", \"no\");\n        else if (e.v === \"full\") tag(\"Lot full\", \"no\");\n      }\n    });\n  }\n  if (log.length) lastT = log[0].t;\n  first = false;\n};\n\n// camera controls: drag, wheel, pinch\nvar cv = renderer.domElement, ptr = new Map(), pd = 0;\ncv.addEventListener(\"pointerdown\", function(e){ ptr.set(e.pointerId, [e.clientX, e.clientY]); cv.setPointerCapture(e.pointerId); });\ncv.addEventListener(\"pointermove\", function(e){\n  if (!ptr.has(e.pointerId)) return;\n  var prev = ptr.get(e.pointerId);\n  if (ptr.size === 1){ th -= (e.clientX - prev[0]) * .006; ph = clamp(ph - (e.clientY - prev[1]) * .006, .25, 1.4); }\n  ptr.set(e.pointerId, [e.clientX, e.clientY]);\n  if (ptr.size === 2){ var v = Array.from(ptr.values()), d = Math.hypot(v[0][0]-v[1][0], v[0][1]-v[1][1]); if (pd) R = clamp(R - (d - pd) * .05, 10, 44); pd = d; }\n  setCam();\n});\nvar up = function(e){ ptr.delete(e.pointerId); pd = 0; };\ncv.addEventListener(\"pointerup\", up); cv.addEventListener(\"pointercancel\", up);\ncv.addEventListener(\"wheel\", function(e){ e.preventDefault(); R = clamp(R + e.deltaY * .02, 10, 44); setCam(); }, {passive: false});\n\n// render loop\nvar clock = new THREE.Clock();\n(function loop(){\n  requestAnimationFrame(loop);\n  var dt = Math.min(clock.getDelta(), .05);\n  var near = cars.some(function(c){ return c.g.position.x > -10 && c.g.position.x < -7.2; });\n  var want = gateFlag || near; if (want !== gateOpen) setGate(want);\n  arm.rotation.x += ((gateOpen ? Math.PI/2 : 0) - arm.rotation.x) * Math.min(1, dt*5);\n  cars.slice().forEach(function(c){\n    var p = c.path[0]; if (!p) return;\n    var dx = p.x - c.g.position.x, dz = p.z - c.g.position.z, d = Math.hypot(dx, dz);\n    if (d < .05){ c.path.shift(); if (p.act) p.act(c); return; }\n    var st = Math.min(d, c.speed * dt); c.g.position.x += dx/d*st; c.g.position.z += dz/d*st;\n    var diff = ((Math.atan2(dx, dz) - c.g.rotation.y + Math.PI*3) % (Math.PI*2)) - Math.PI; c.g.rotation.y += diff * Math.min(1, dt*8);\n  });\n  if (!tagEl.hidden){\n    var v = new THREE.Vector3(-8.4, 2.2, 2).project(cam);\n    tagEl.style.left = (v.x*.5 + .5) * innerWidth + \"px\"; tagEl.style.top = (-v.y*.5 + .5) * innerHeight + \"px\";\n  }\n  renderer.render(scene, cam);\n})();\n}\n\n/* ---------------- live data ---------------- */\nfunction tick(){\n  fetch(\"/api/parking\", {cache: \"no-store\"})\n    .then(function(r){ if (r.status === 401){ location.href = \"/login\"; throw new Error(\"auth\"); } return r.json(); })\n    .then(function(s){ panel(s); sync3D(s); })\n    .catch(function(){ $(\"#upd\").textContent = \"Cannot reach Node-RED\"; });\n}\ntick(); setInterval(tick, 2000);\n</script>\n</body>\n</html>\n",
+        "output": "str",
+        "x": 500,
+        "y": 460,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "d630782f93e7f480",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/api/parking",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 530,
+        "wires": [
+            [
+                "42ca01b340039e04"
+            ]
+        ]
+    },
+    {
+        "id": "42ca01b340039e04",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "signed in? (api)",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 401; msg.payload = { error: \"Not signed in\" };\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 530,
+        "wires": [
+            [
+                "690ffc26486ea097"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "690ffc26486ea097",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "fixed",
+        "sql": "SELECT hour, AVG(free) AS avg, COUNT(*) AS n FROM occupancy GROUP BY hour HAVING COUNT(*) >= 3",
+        "name": "busy hours",
+        "x": 510,
+        "y": 530,
+        "wires": [
+            [
+                "48aae402cea26e7a"
+            ]
+        ]
+    },
+    {
+        "id": "48aae402cea26e7a",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "state + recommendation",
+        "func": "const s = flow.get(\"state\") || { P1: \"unknown\", P2: \"unknown\", gate: \"-\", device: \"unknown\", updated: null, log: [] };\nconst rows = (Array.isArray(msg.payload) ? msg.payload : []).slice().sort((a, b) => b.avg - a.avg);\n\n// 1) which spot: first free one (P1 is assumed closest to the gate)\nconst freeSpots = [\"P1\", \"P2\"].filter(k => s[k] === \"free\");\n\n// 2) best and busiest hour, learned from the database\nconst reco = {\n    spot: freeSpots.length ? freeSpots[0] : null,\n    best: rows.length >= 2 ? rows[0].hour : null,\n    busy: rows.length >= 2 ? rows[rows.length - 1].hour : null,\n    samples: rows.reduce((a, r) => a + r.n, 0)\n};\n\nmsg.payload = Object.assign({}, s, { reco: reco, me: msg.user });\nmsg.headers = { \"Cache-Control\": \"no-store\" };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 720,
+        "y": 530,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "c0e5607c6b6ce7a1",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/admin",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 620,
+        "wires": [
+            [
+                "3ec232332bea06ac"
+            ]
+        ]
+    },
+    {
+        "id": "3ec232332bea06ac",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "admin? (page)",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 302; msg.headers = { location: \"/login\" }; msg.payload = \"\";\n    return [null, msg];\n}\nif (s.r !== \"admin\") {\n    msg.statusCode = 302; msg.headers = { location: \"/parking\" }; msg.payload = \"\";\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 620,
+        "wires": [
+            [
+                "88f2b9c562efb327"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "88f2b9c562efb327",
+        "type": "template",
+        "z": "e868dae55727831c",
+        "name": "users page",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "plain",
+        "template": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Users - Smart parking</title>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0e1620;--tx:#e6edf5;--mu:#8fa3b8;--ok:#37d67a;--no:#ff5a4d;--ac:#4cc3ff;color-scheme:dark}\n*{box-sizing:border-box}\nbody{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 \"IBM Plex Sans Arabic\",system-ui,sans-serif;padding:20px}\nmain{max-width:640px;margin:0 auto}\na{color:var(--ac)}h1{font-size:22px;margin:8px 0 2px}h2{font-size:15px;color:var(--mu);margin:26px 0 8px}\n.card{background:#101822;border:1px solid #2a3948;border-radius:10px;padding:14px 16px}\ntable{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #223140;font-size:14px}\nth{color:var(--mu);font-weight:600}\ninput,select,button{font:inherit;color:var(--tx);background:#1b2836;border:1px solid #33475b;border-radius:6px;padding:8px 10px}\nbutton{cursor:pointer}button:hover{border-color:var(--ac)}\n.add{display:grid;grid-template-columns:1fr 1fr;gap:8px}.add .full{grid-column:1/-1}\n.primary{background:var(--ac);color:#06121c;border:0;font-weight:600}\n.del{padding:3px 10px;font-size:13px;color:#ffb3ab;border-color:#6b3430}\n#msg{margin-top:10px;font-size:13.5px;min-height:20px}.okm{color:var(--ok)}.nom{color:var(--no)}\n:focus-visible{outline:2px solid var(--ac);outline-offset:2px}\n</style></head>\n<body><main>\n<a href=\"/parking\">Back to the parking view</a>\n<h1>Users</h1>\n<p style=\"color:var(--mu);margin:0\">Only the accounts listed here can sign in.</p>\n<h2>Accounts</h2>\n<div class=\"card\"><table><thead><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody id=\"rows\"></tbody></table></div>\n<h2>Add an account</h2>\n<form class=\"card add\" id=\"f\">\n  <input name=\"username\" placeholder=\"Username\" autocomplete=\"off\" required aria-label=\"Username\">\n  <select name=\"role\" aria-label=\"Role\"><option value=\"student\">Student</option><option value=\"professor\">Professor</option><option value=\"admin\">Admin</option></select>\n  <input class=\"full\" name=\"password\" type=\"password\" placeholder=\"Password (8 characters or more)\" autocomplete=\"new-password\" required aria-label=\"Password\">\n  <button class=\"primary full\" type=\"submit\">Add account</button>\n</form>\n<div id=\"msg\" role=\"status\"></div>\n</main>\n<script>\nvar $ = function(s){ return document.querySelector(s); };\nfunction say(t, ok){ var m = $(\"#msg\"); m.textContent = t; m.className = ok ? \"okm\" : \"nom\"; }\nfunction call(url, body){\n  return fetch(url, {method: body ? \"POST\" : \"GET\", headers: {\"Content-Type\": \"application/json\"}, body: body ? JSON.stringify(body) : undefined})\n    .then(function(r){ if (r.status === 401){ location.href = \"/login\"; throw new Error(\"auth\"); } return r.json().then(function(j){ return {ok: r.ok, j: j}; }); });\n}\nfunction load(){\n  call(\"/api/users\").then(function(r){\n    var tb = $(\"#rows\"); tb.innerHTML = \"\";\n    (r.j || []).forEach(function(u){\n      var tr = document.createElement(\"tr\");\n      [u.username, u.role, (u.created || \"\").slice(0, 10)].forEach(function(v){ var td = document.createElement(\"td\"); td.textContent = v; tr.appendChild(td); });\n      var td = document.createElement(\"td\"); var b = document.createElement(\"button\"); b.className = \"del\"; b.textContent = \"Delete\";\n      b.setAttribute(\"aria-label\", \"Delete \" + u.username);\n      b.onclick = function(){ if (!confirm(\"Delete \" + u.username + \"?\")) return;\n        call(\"/api/users/delete\", {username: u.username}).then(function(x){ say(x.ok ? \"Deleted \" + u.username : x.j.error, x.ok); load(); }); };\n      td.appendChild(b); tr.appendChild(td); tb.appendChild(tr);\n    });\n  });\n}\n$(\"#f\").addEventListener(\"submit\", function(e){\n  e.preventDefault();\n  var d = new FormData(e.target);\n  call(\"/api/users\", {username: d.get(\"username\"), password: d.get(\"password\"), role: d.get(\"role\")}).then(function(x){\n    say(x.ok ? \"Account added\" : x.j.error, x.ok); if (x.ok){ e.target.reset(); load(); }\n  });\n});\nload();\n</script></body></html>",
+        "output": "str",
+        "x": 500,
+        "y": 620,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "cd9f5c83646f1bcc",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/api/users",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 690,
+        "wires": [
+            [
+                "f20d57016f953ffe"
+            ]
+        ]
+    },
+    {
+        "id": "f20d57016f953ffe",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "admin? (api)",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 401; msg.payload = { error: \"Not signed in\" };\n    return [null, msg];\n}\nif (s.r !== \"admin\") {\n    msg.statusCode = 403; msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 690,
+        "wires": [
+            [
+                "ba7c845be025ec00"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "ba7c845be025ec00",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "fixed",
+        "sql": "SELECT username, role, created FROM users ORDER BY id",
+        "name": "list users",
+        "x": 500,
+        "y": 690,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "18136b1889a569fa",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/api/users",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 760,
+        "wires": [
+            [
+                "749781101699f81c"
+            ]
+        ]
+    },
+    {
+        "id": "749781101699f81c",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "admin? (api)",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 401; msg.payload = { error: \"Not signed in\" };\n    return [null, msg];\n}\nif (s.r !== \"admin\") {\n    msg.statusCode = 403; msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 760,
+        "wires": [
+            [
+                "48296bde59b6fc63"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "48296bde59b6fc63",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "check new user",
+        "func": "const b = msg.payload || {};\nconst u = String(b.username || \"\").trim(), p = String(b.password || \"\"), r = String(b.role || \"\");\nconst bad = (c, t) => { msg.statusCode = c; msg.payload = { error: t }; return [null, msg]; };\nif (!/^[A-Za-z0-9._-]{3,30}$/.test(u)) return bad(400, \"Username: 3 to 30 letters, digits, dot, dash or underscore.\");\nif (p.length < 8 || p.length > 100) return bad(400, \"Password must be 8 to 100 characters.\");\nif (![\"student\", \"professor\", \"admin\"].includes(r)) return bad(400, \"Pick a role.\");\nconst salt = crypto.randomBytes(16).toString(\"hex\");\nmsg.newUser = { u: u, r: r, h: salt + \":\" + crypto.scryptSync(p, salt, 64).toString(\"hex\") };\nmsg.params = { $u: u };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 500,
+        "y": 760,
+        "wires": [
+            [
+                "f8685e57fc3e397a"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "f8685e57fc3e397a",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "SELECT id FROM users WHERE username = $u",
+        "name": "username taken?",
+        "x": 700,
+        "y": 760,
+        "wires": [
+            [
+                "ac823c43e8338ef4"
+            ]
+        ]
+    },
+    {
+        "id": "ac823c43e8338ef4",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "taken or free",
+        "func": "const rows = Array.isArray(msg.payload) ? msg.payload : [];\nif (rows.length) {\n    msg.statusCode = 409; msg.payload = { error: \"That username already exists.\" };\n    return [null, msg];\n}\nconst n = msg.newUser;\nmsg.params = { $u: n.u, $p: n.h, $r: n.r, $t: new Date().toISOString() };\ndelete msg.newUser;\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 890,
+        "y": 760,
+        "wires": [
+            [
+                "64937f9e45bb2a80"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "64937f9e45bb2a80",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "INSERT INTO users(username,password,role,created) VALUES($u,$p,$r,$t)",
+        "name": "add user",
+        "x": 1070,
+        "y": 760,
+        "wires": [
+            [
+                "f4f41782a7aca153"
+            ]
+        ]
+    },
+    {
+        "id": "f4f41782a7aca153",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "added",
+        "func": "msg.statusCode = 200; msg.payload = { ok: true }; return msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1230,
+        "y": 760,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "acacc973c993bc5d",
+        "type": "http in",
+        "z": "e868dae55727831c",
+        "name": "",
+        "url": "/api/users/delete",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 830,
+        "wires": [
+            [
+                "7e84155848f6192c"
+            ]
+        ]
+    },
+    {
+        "id": "7e84155848f6192c",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "admin? (api)",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"sessions\") || {})[sid] : null;\nif (!s || s.exp <= Date.now()) {\n    msg.statusCode = 401; msg.payload = { error: \"Not signed in\" };\n    return [null, msg];\n}\nif (s.r !== \"admin\") {\n    msg.statusCode = 403; msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\nmsg.user = { username: s.u, role: s.r };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 310,
+        "y": 830,
+        "wires": [
+            [
+                "8ef37b2ff97f76e5"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "8ef37b2ff97f76e5",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "check delete",
+        "func": "const u = String((msg.payload || {}).username || \"\");\nif (!u) { msg.statusCode = 400; msg.payload = { error: \"No username given.\" }; return [null, msg]; }\nif (u.toLowerCase() === msg.user.username.toLowerCase()) {\n    msg.statusCode = 400; msg.payload = { error: \"You cannot delete your own account.\" };\n    return [null, msg];\n}\nmsg.target = u;\nmsg.params = { $u: u };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 830,
+        "wires": [
+            [
+                "ba60d6f5576ae8ba"
+            ],
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "ba60d6f5576ae8ba",
+        "type": "sqlite",
+        "z": "e868dae55727831c",
+        "mydb": "web_db",
+        "sqlquery": "prepared",
+        "sql": "DELETE FROM users WHERE username = $u",
+        "name": "delete user",
+        "x": 700,
+        "y": 830,
+        "wires": [
+            [
+                "a654a095b709e73a"
+            ]
+        ]
+    },
+    {
+        "id": "a654a095b709e73a",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "deleted + sign out",
+        "func": "const sessions = global.get(\"sessions\") || {};\nfor (const k in sessions) {\n    if (sessions[k].u.toLowerCase() === msg.target.toLowerCase()) delete sessions[k];\n}\nglobal.set(\"sessions\", sessions);\nmsg.statusCode = 200; msg.payload = { ok: true };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 890,
+        "y": 830,
+        "wires": [
+            [
+                "e2e7be6eae028bc9"
+            ]
+        ]
+    },
+    {
+        "id": "e2e7be6eae028bc9",
+        "type": "http response",
+        "z": "e868dae55727831c",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 1400,
+        "y": 460,
+        "wires": []
+    },
+    {
+        "id": "67906cd62fa71300",
+        "type": "comment",
+        "z": "e868dae55727831c",
+        "name": "Open http://localhost:1880/login  (first run: admin / admin123)",
+        "info": "",
+        "x": 260,
+        "y": 20,
+        "wires": []
+    },
+    {
+        "id": "783f59c5e7d0fe50",
+        "type": "mqtt-broker",
+        "name": "Local Mosquitto Borker",
+        "broker": "localhost",
+        "port": 1883,
+        "clientid": "node-red-parking",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "dash_note_c01",
+        "type": "comment",
+        "z": "e868dae55727831c",
+        "name": "Dashboard  ->  http://localhost:1880/dashboard",
+        "info": "",
+        "x": 200,
+        "y": 910,
+        "wires": []
+    },
+    {
+        "id": "47989247840ceba9",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "Free Spots",
+        "func": "// Count the free spots from the last status of P1 and P2\nconst spot = msg.topic.split(\"/\").pop();\nif (spot !== \"P1\" && spot !== \"P2\") return null;\n\nlet spots = flow.get(\"spots\") || {};\nspots[spot] = msg.payload;\nflow.set(\"spots\", spots);\n\nconst free = Object.values(spots).filter(s => s === \"free\").length;\n\n// Show the count under this node in the editor\nnode.status({ fill: free > 0 ? \"green\" : \"red\", shape: \"dot\", text: free + \" free\" });\n\nreturn { payload: free, spots: spots };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 370,
+        "y": 970,
+        "wires": [
+            [
+                "4a85193a01a4078d"
+            ]
+        ]
+    },
+    {
+        "id": "4a85193a01a4078d",
+        "type": "ui-gauge",
+        "z": "e868dae55727831c",
+        "name": "Parking",
+        "group": "76515e562411c10d",
+        "order": 1,
+        "value": "payload",
+        "valueType": "msg",
+        "width": 6,
+        "height": 3,
+        "gtype": "gauge-half",
+        "gstyle": "needle",
+        "title": "Free spots",
+        "alwaysShowTitle": false,
+        "floatingTitlePosition": "top-left",
+        "units": "Spots",
+        "icon": "",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#ea5353",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "1",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "2",
+                "color": "#5cd65c",
+                "text": "",
+                "textType": "label"
+            }
+        ],
+        "min": 0,
+        "max": "2",
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 800,
+        "y": 970,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "7795fd90784d4329",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "route",
+        "func": "// Send each message to its widget, with a clear word to display\nconst t = msg.topic.split(\"/\").pop();\n\nif (t === \"P1\" || t === \"P2\") {\n    if (msg.payload === \"occupied\") msg.payload = \"Occupied\";\n    else if (msg.payload === \"free\") msg.payload = \"Free\";\n    else msg.payload = \"Unknown\";\n    return t === \"P1\" ? [msg, null, null] : [null, msg, null];\n}\n\nif (t === \"gate\") {\n    // only \"opened\" means the gate is open; closed, full and denied all mean closed\n    msg.payload = (msg.payload === \"opened\") ? \"Open\" : \"Closed\";\n    return [null, null, msg];\n}\n\nreturn null;",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 1110,
+        "wires": [
+            [
+                "7cd2f333475c4286"
+            ],
+            [
+                "7629986f62594d3c"
+            ],
+            [
+                "9a5aa69e9bd316f6"
+            ]
+        ]
+    },
+    {
+        "id": "201e9c99564e086d",
+        "type": "ui-text",
+        "z": "e868dae55727831c",
+        "group": "76515e562411c10d",
+        "order": 2,
+        "width": 3,
+        "height": 0,
+        "name": "P1",
+        "label": "Parking P1",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 1070,
+        "wires": []
+    },
+    {
+        "id": "14f3f9436b69adf2",
+        "type": "ui-text",
+        "z": "e868dae55727831c",
+        "group": "76515e562411c10d",
+        "order": 3,
+        "width": 3,
+        "height": 0,
+        "name": "P2",
+        "label": "Parking P2",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 1110,
+        "wires": []
+    },
+    {
+        "id": "93c4d02bd11d2f7e",
+        "type": "ui-text",
+        "z": "e868dae55727831c",
+        "group": "76515e562411c10d",
+        "order": 4,
+        "width": 6,
+        "height": 0,
+        "name": "Gate",
+        "label": "Gate",
+        "format": "{{msg.payload}}",
+        "layout": "col-center",
+        "style": false,
+        "font": "",
+        "fontSize": 20,
+        "color": "#000000",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 800,
+        "y": 1150,
+        "wires": []
+    },
+    {
+        "id": "7cd2f333475c4286",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "P1 state",
+        "func": "// Show the spot's state under this node in the editor\nconst color = msg.payload === \"Occupied\" ? \"red\" : msg.payload === \"Free\" ? \"green\" : \"grey\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 1070,
+        "wires": [
+            [
+                "201e9c99564e086d"
+            ]
+        ]
+    },
+    {
+        "id": "7629986f62594d3c",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "P2 state",
+        "func": "// Show the spot's state under this node in the editor\nconst color = msg.payload === \"Occupied\" ? \"red\" : msg.payload === \"Free\" ? \"green\" : \"grey\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 1130,
+        "wires": [
+            [
+                "14f3f9436b69adf2"
+            ]
+        ]
+    },
+    {
+        "id": "9a5aa69e9bd316f6",
+        "type": "function",
+        "z": "e868dae55727831c",
+        "name": "Gate state",
+        "func": "// Show the gate's state under this node in the editor\nconst color = msg.payload === \"Open\" ? \"green\" : \"red\";\nnode.status({ fill: color, shape: \"dot\", text: msg.payload });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 590,
+        "y": 1190,
+        "wires": [
+            [
+                "93c4d02bd11d2f7e"
+            ]
+        ]
+    },
+    {
+        "id": "76515e562411c10d",
+        "type": "ui-group",
+        "name": "Parking lot A",
+        "page": "e21df9238e4cd046",
+        "width": 6,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "e21df9238e4cd046",
+        "type": "ui-page",
+        "name": "Parking lot A",
+        "ui": "20c3c1193b085206",
+        "path": "/parking",
+        "icon": "home",
+        "layout": "grid",
+        "theme": "818cd265176a6f0f",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "tabs": [],
+        "untabbedGroups": "tabs",
+        "order": 1,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "20c3c1193b085206",
+        "type": "ui-base",
+        "name": "Smart Parking",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "818cd265176a6f0f",
+        "type": "ui-theme",
+        "name": "Default Theme",
+        "colors": {
+            "surface": "#fcfcfd",
+            "primary": "#0d74ce",
+            "bgPage": "#f9f9fb",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d9d9e0"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "4px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "343cc1eedda0dd93",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@flowfuse/node-red-dashboard": "1.38.0"
+        }
+    },
+    {
+        "id": "web_db",
+        "type": "sqlitedb",
+        "db": "parking.db",
+        "mode": "RWC"
+    }
+]

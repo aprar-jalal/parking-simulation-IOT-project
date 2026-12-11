@@ -1,0 +1,184 @@
+[
+    {
+        "id": "parking_web_tab",
+        "type": "tab",
+        "label": "Website",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "web_mqtt_in",
+        "type": "mqtt in",
+        "z": "parking_web_tab",
+        "name": "parking in (web)",
+        "topic": "najah/parking/A/#",
+        "qos": "1",
+        "datatype": "auto",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 150,
+        "y": 80,
+        "wires": [
+            [
+                "web_store"
+            ]
+        ]
+    },
+    {
+        "id": "web_store",
+        "type": "function",
+        "z": "parking_web_tab",
+        "name": "store state",
+        "func": "const key = msg.topic.split(\"/\").pop();\nlet s = flow.get(\"state\") || { P1: \"unknown\", P2: \"unknown\", gate: \"-\", device: \"unknown\", updated: null, log: [] };\n\nif (key === \"P1\" || key === \"P2\") s[key] = msg.payload;\nelse if (key === \"gate\") s.gate = msg.payload;\nelse if (key === \"device\") s.device = msg.payload;\nelse return null;\n\ns.updated = new Date().toISOString();\ns.log.unshift({ t: s.updated, k: key, v: msg.payload });\ns.log = s.log.slice(0, 20);\nflow.set(\"state\", s);\n\n// Show the live state under this node in the editor\nconst freeNow = [\"P1\", \"P2\"].filter(k => s[k] === \"free\").length;\nif (s.device === \"offline\") {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"ESP32 offline\" });\n} else {\n    node.status({\n        fill: freeNow > 0 ? \"green\" : \"red\",\n        shape: \"dot\",\n        text: \"P1 \" + s.P1 + \" \u00b7 P2 \" + s.P2 + \" \u00b7 gate \" + s.gate + \" \u00b7 \" + freeNow + \" free\"\n    });\n}\n\n// history for the recommendation: average free spots per hour of the day\nif ((key === \"P1\" || key === \"P2\") && s.P1 !== \"unknown\" && s.P2 !== \"unknown\") {\n    const free = [\"P1\", \"P2\"].filter(k => s[k] === \"free\").length;\n    const hr = new Date().getHours();\n    let h = flow.get(\"hourly\") || {};\n    h[hr] = h[hr] || { sum: 0, n: 0 };\n    h[hr].sum += free;\n    h[hr].n++;\n    flow.set(\"hourly\", h);\n}\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 80,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "web_page_in",
+        "type": "http in",
+        "z": "parking_web_tab",
+        "name": "",
+        "url": "/parking",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 180,
+        "wires": [
+            [
+                "web_page_tpl"
+            ]
+        ]
+    },
+    {
+        "id": "web_page_tpl",
+        "type": "template",
+        "z": "parking_web_tab",
+        "name": "parking 3D page",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "plain",
+        "template": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>Smart parking, live 3D</title>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0e1620;--panel:rgba(16,24,34,.92);--tx:#e6edf5;--mu:#8fa3b8;--ok:#37d67a;--no:#ff5a4d;--wait:#f2b84b;--ac:#4cc3ff;color-scheme:dark}\nhtml,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 \"IBM Plex Sans Arabic\",system-ui,sans-serif;overflow:hidden}\n#c,#c canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}\n#p{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:320px;max-height:calc(100% - 24px - env(safe-area-inset-top,0px));overflow:auto;background:var(--panel);border:1px solid #2a3948;border-radius:10px;padding:14px}\nh1{font-size:17px;margin:0 0 2px}h2{font-size:13px;margin:14px 0 6px;color:var(--mu);font-weight:600}\n.m{color:var(--mu);margin:0;font-size:12.5px}\n#sl{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:10px}\n.s{border:1px solid #2a3948;border-top:3px solid var(--wait);border-radius:6px;padding:6px 8px;font-size:12px}\n.s.free{border-top-color:var(--ok)}.s.occupied{border-top-color:var(--no)}\n.s b{display:block;font-size:16px}.s span{color:var(--mu)}\n.card{border:1px solid #2a3948;border-left:4px solid var(--ok);border-radius:6px;padding:8px 10px;margin-top:10px}\n.card.none{border-left-color:var(--no)}\n.card b{display:block;font-size:15px}.card span{display:block;color:var(--mu);font-size:12.5px}\n.gate{border-left-color:var(--wait)}.gate.ok{border-left-color:var(--ok)}.gate.no{border-left-color:var(--no)}\n#lg{list-style:none;margin:10px 0 8px;padding:0;font-size:12.5px}\n#lg li{padding:3px 0;border-top:1px solid #223140;display:flex;gap:10px}\n#lg time{flex:none;width:68px;color:var(--mu);font-variant-numeric:tabular-nums}\n.ft{display:flex;justify-content:space-between;gap:8px;color:var(--mu);font-size:12px;margin-top:6px}\n.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6c7a89;margin-right:5px}\n.dot.on{background:var(--ok)}.dot.off{background:var(--no)}\n#tag{position:absolute;transform:translate(-50%,-100%);background:#0b121a;border:2px solid var(--wait);border-radius:6px;padding:3px 9px;font-weight:600;pointer-events:none;white-space:nowrap}\n#tag.ok{border-color:var(--ok);color:var(--ok)}#tag.no{border-color:var(--no);color:var(--no)}\n:focus-visible{outline:2px solid var(--ac);outline-offset:2px}\n@media(max-width:700px){#p{top:auto;right:8px;left:8px;width:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:44%}}\n@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}\n</style>\n</head>\n<body>\n<div id=\"c\"></div>\n<div id=\"tag\" hidden></div>\n<aside id=\"p\">\n<h1>Smart parking</h1>\n<p class=\"m\">Engineering lot, An-Najah. Live from the ESP32 sensors.</p>\n<h2 id=\"cnt\">Waiting for data</h2>\n<div id=\"sl\"></div>\n<div class=\"card\" id=\"reco\"><b id=\"rMain\">Looking for a spot</b><span id=\"rSub\"></span><span id=\"rTime\"></span></div>\n<div class=\"card gate\" id=\"gate\"><b id=\"gMain\">No gate activity yet</b><span id=\"gSub\">Tap a card at the reader to see it here.</span></div>\n<ul id=\"lg\"></ul>\n<div class=\"ft\"><div><span class=\"dot\" id=\"dev\"></span><span id=\"devT\">Sensors unknown</span></div><div id=\"upd\">Not updated yet</div></div>\n<p class=\"m\" id=\"note\">Drag to rotate, scroll or pinch to zoom.</p>\n</aside>\n<script src=\"https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js\"></script>\n<script>\nvar $ = function(s){ return document.querySelector(s); };\nvar IDS = [\"P1\", \"P2\"];\nvar ST = {free: \"Free\", occupied: \"Occupied\", unknown: \"Unknown\"};\nvar GATE = {\n  opened: [\"Gate open\", \"Card accepted, the car can enter.\", \"ok\"],\n  closed: [\"Gate closed\", \"Waiting for the next card.\", \"\"],\n  denied: [\"Card denied\", \"This card is not on the allowed list.\", \"no\"],\n  full:   [\"Lot full\", \"Card accepted but there is no free spot.\", \"no\"]\n};\nvar hh = function(h){ return (h < 10 ? \"0\" : \"\") + h + \":00\"; };\n\n/* ---------------- side panel ---------------- */\nfunction panel(s){\n  var free = 0, html = \"\";\n  IDS.forEach(function(id){\n    var v = ST[s[id]] ? s[id] : \"unknown\";\n    if (v === \"free\") free++;\n    html += '<div class=\"s ' + v + '\"><b>' + id + '</b><span>' + ST[v] + '</span></div>';\n  });\n  $(\"#sl\").innerHTML = html;\n  $(\"#cnt\").textContent = free + \" of \" + IDS.length + \" spots free\";\n\n  var r = s.reco || {};\n  $(\"#reco\").className = \"card\" + (r.spot ? \"\" : \" none\");\n  if (r.spot){ $(\"#rMain\").textContent = \"Park in \" + r.spot; $(\"#rSub\").textContent = \"Closest free spot to the gate.\"; }\n  else { $(\"#rMain\").textContent = \"No free spot right now\";\n         $(\"#rSub\").textContent = r.best != null ? \"Try again around \" + hh(r.best) + \", usually the quietest time.\" : \"Check again in a few minutes.\"; }\n  $(\"#rTime\").textContent = r.best != null\n    ? \"Usually quietest around \" + hh(r.best) + \", busiest around \" + hh(r.busy) + \" (\" + r.samples + \" updates).\"\n    : \"Collecting data to recommend the best time to arrive.\";\n\n  var g = GATE[s.gate];\n  if (g){ $(\"#gate\").className = \"card gate \" + g[2]; $(\"#gMain\").textContent = g[0]; $(\"#gSub\").textContent = g[1]; }\n\n  var on = s.device === \"online\";\n  $(\"#dev\").className = \"dot \" + (on ? \"on\" : (s.device === \"offline\" ? \"off\" : \"\"));\n  $(\"#devT\").textContent = on ? \"Sensors online\" : (s.device === \"offline\" ? \"Sensors offline\" : \"Sensors unknown\");\n\n  var ul = $(\"#lg\"); ul.innerHTML = \"\";\n  (s.log || []).slice(0, 6).forEach(function(e){\n    var li = document.createElement(\"li\");\n    var t = document.createElement(\"time\");\n    t.textContent = new Date(e.t).toLocaleTimeString([], {hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\"});\n    var d = document.createElement(\"span\");\n    d.textContent = e.k === \"gate\" ? (GATE[e.v] || [e.v])[0]\n                  : e.k === \"device\" ? (e.v === \"online\" ? \"Sensors came online\" : \"Sensors went offline\")\n                  : e.k + \" is now \" + e.v;\n    li.appendChild(t); li.appendChild(d); ul.appendChild(li);\n  });\n  if (s.updated){\n    var sec = Math.max(0, Math.round((Date.now() - new Date(s.updated)) / 1000));\n    $(\"#upd\").textContent = \"Updated \" + (sec < 60 ? sec + \" s ago\" : Math.round(sec / 60) + \" min ago\");\n  }\n}\n\n/* ---------------- 3D scene ---------------- */\nvar sync3D = function(){};\nif (typeof THREE === \"undefined\"){\n  $(\"#note\").textContent = \"The 3D view needs internet to load three.js. The live data above still works.\";\n} else {\nvar C = {free: 0x37d67a, unknown: 0xf2b84b, occupied: 0xff5a4d};\nvar renderer = new THREE.WebGLRenderer({antialias: true});\nrenderer.setPixelRatio(Math.min(devicePixelRatio, 2));\n$(\"#c\").appendChild(renderer.domElement);\nvar scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e1620); scene.fog = new THREE.Fog(0x0e1620, 45, 95);\nvar cam = new THREE.PerspectiveCamera(45, 1, .1, 120);\nvar th = -.6, ph = .9, R = innerWidth < 700 ? 38 : 26, tgt = new THREE.Vector3(-9, 0, 1);\nvar clamp = function(v, a, b){ return Math.max(a, Math.min(b, v)); };\nfunction setCam(){ cam.position.set(tgt.x + R*Math.sin(ph)*Math.sin(th), R*Math.cos(ph), tgt.z + R*Math.sin(ph)*Math.cos(th)); cam.lookAt(tgt); }\nfunction size(){ renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }\naddEventListener(\"resize\", size); size(); setCam();\nscene.add(new THREE.AmbientLight(0xffffff, .65));\nvar sun = new THREE.DirectionalLight(0xffffff, .8); sun.position.set(8, 14, 6); scene.add(sun);\nvar M = function(c, o){ return new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: .8}, o || {})); };\nvar box = function(w, h, d, c, x, y, z, p){ var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(c)); m.position.set(x, y, z); (p || scene).add(m); return m; };\n\nbox(70, .1, 44, 0x141c26, -5, -.06, 0);          // ground\nbox(7.3, .1, 7.2, 0x252f3b, -4.85, 0, .4);       // lot\nbox(10.5, .1, 3.2, 0x252f3b, -13.75, 0, 2);      // entrance road\nfor (var x = -17; x < -9; x += 1.6) box(.8, .02, .1, 0x8fa3b8, x, .06, 2);\n\nvar slots = [];\nfor (var i = 0; i < 3; i++) box(.06, .02, 3.2, 0xdfe6ee, -6.6 + i*2.2, .06, -1.2);\nfunction label(txt, x, z){\n  var cv = document.createElement(\"canvas\"); cv.width = 128; cv.height = 64;\n  var g = cv.getContext(\"2d\"); g.fillStyle = \"#dfe6ee\"; g.font = \"bold 44px sans-serif\"; g.textAlign = \"center\"; g.textBaseline = \"middle\"; g.fillText(txt, 64, 34);\n  var m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, .55), new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(cv), transparent: true}));\n  m.rotation.x = -Math.PI/2; m.position.set(x, .08, z); scene.add(m);\n}\nIDS.forEach(function(id, i){\n  var x = -5.5 + i*2.2;\n  var pl = new THREE.Mesh(new THREE.PlaneGeometry(2, 3), new THREE.MeshBasicMaterial({color: C.unknown, transparent: true, opacity: .35}));\n  pl.rotation.x = -Math.PI/2; pl.position.set(x, .07, -1.2); scene.add(pl);\n  label(id, x, .55);\n  slots.push({id: id, x: x, z: -1.2, st: \"unknown\", pl: pl, car: null});\n});\n\n// entrance barrier\nbox(.3, 1, .3, 0x394656, -8.4, .5, 3.55);\nvar arm = new THREE.Group(); arm.position.set(-8.4, .9, 3.55); scene.add(arm);\nbox(.1, .1, 3, 0xe5e9ee, 0, 0, -1.5, arm);\nfor (var j = 0; j < 3; j++) box(.11, .11, .3, 0xd9483b, 0, 0, -.5 - j*.9, arm);\nvar lamp = new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 12), M(0xff5a4d, {emissive: 0xff5a4d})); lamp.position.set(-8.4, 1.15, 3.55); scene.add(lamp);\nvar gateOpen = false, gateFlag = false;\nfunction setGate(o){ gateOpen = o; var c = o ? 0x37d67a : 0xff5a4d; lamp.material.color.set(c); lamp.material.emissive.set(c); }\n\n// RFID reader post at the gate\nbox(.12, 1.1, .12, 0x8aa0b5, -9.6, .55, 3.4);\nvar rd = box(.36, .26, .2, 0x1b2836, -9.6, 1.2, 3.4);\nvar rl = new THREE.Mesh(new THREE.BoxGeometry(.2, .06, .02), M(0x4cc3ff, {emissive: 0x4cc3ff})); rl.position.set(-9.6, 1.2, 3.29); scene.add(rl);\n\n// ultrasonic sensor above each spot, with its beam\nfunction beam(r, len, col, pos, target){\n  var g = new THREE.Group(); g.position.copy(pos);\n  var geo = new THREE.ConeGeometry(r, len, 24, 1, true); geo.translate(0, -len/2, 0); geo.rotateX(-Math.PI/2);\n  g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .12, side: THREE.DoubleSide, depthWrite: false})));\n  g.lookAt(target); scene.add(g);\n}\nslots.forEach(function(s){\n  box(.12, 2.1, .12, 0x8aa0b5, s.x, 1.05, -2.95);\n  box(.4, .22, .3, 0x1b2836, s.x, 2.1, -2.55);\n  beam(.9, 2.4, 0x4cc3ff, new THREE.Vector3(s.x, 2.1, -2.45), new THREE.Vector3(s.x, .1, -1.2));\n});\n\n// cars\nvar cars = [];\nfunction mkCar(i){\n  var g = new THREE.Group(), hue = (i*0.37 + .08) % 1;\n  box(1, .4, 2.1, new THREE.Color().setHSL(hue, .5, .5), 0, .35, 0, g);\n  box(.82, .34, 1, 0x1a2430, 0, .7, -.15, g);\n  box(.4, .12, .03, 0xffffff, 0, .3, 1.06, g);\n  [[-.5, .7], [.5, .7], [-.5, -.7], [.5, -.7]].forEach(function(p){ var w = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .14, 12), M(0x0b0f14)); w.rotation.z = Math.PI/2; w.position.set(p[0], .2, p[1]); g.add(w); });\n  var bb = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.3, 1.1, 2.4)), new THREE.LineBasicMaterial({color: 0xff5a4d}));\n  bb.position.y = .55; bb.visible = false; g.add(bb);\n  scene.add(g); var c = {g: g, bb: bb, path: [], speed: 4}; cars.push(c); return c;\n}\nfunction rm(c){ scene.remove(c.g); var k = cars.indexOf(c); if (k > -1) cars.splice(k, 1); }\n\n// floating tag at the gate\nvar tagEl = $(\"#tag\"), tagTimer = null;\nfunction tag(t, k){ tagEl.textContent = t; tagEl.className = k || \"\"; tagEl.hidden = false; clearTimeout(tagTimer); tagTimer = setTimeout(function(){ tagEl.hidden = true; }, 2500); }\n\n// live data -> scene\nvar first = true, lastT = null;\nsync3D = function(s){\n  slots.forEach(function(sl, i){\n    var v = ST[s[sl.id]] ? s[sl.id] : \"unknown\";\n    if (v === sl.st && !first) return;\n    sl.st = v; sl.pl.material.color.set(C[v]);\n    if (v === \"occupied\" && !sl.car){\n      var c = sl.car = mkCar(i);\n      if (first){ c.g.position.set(sl.x, 0, sl.z + .3); c.g.rotation.y = Math.PI; c.bb.visible = true; }\n      else {\n        c.g.position.set(-17, 0, 2); c.g.rotation.y = Math.PI/2;\n        c.path = [{x: sl.x, z: 2}, {x: sl.x, z: sl.z + .3, act: function(car){ car.bb.visible = true; }}];\n      }\n    } else if (v === \"free\" && sl.car){\n      var o = sl.car; sl.car = null; o.bb.visible = false;\n      o.path = [{x: sl.x, z: 2}, {x: -17, z: 2, act: rm}];\n    }\n  });\n  gateFlag = s.gate === \"opened\";\n  var log = s.log || [];\n  if (!first){\n    log.slice().reverse().forEach(function(e){\n      if (e.k === \"gate\" && lastT && e.t > lastT){\n        if (e.v === \"opened\") tag(\"Access granted\", \"ok\");\n        else if (e.v === \"denied\") tag(\"Card denied\", \"no\");\n        else if (e.v === \"full\") tag(\"Lot full\", \"no\");\n      }\n    });\n  }\n  if (log.length) lastT = log[0].t;\n  first = false;\n};\n\n// camera controls: drag, wheel, pinch\nvar cv = renderer.domElement, ptr = new Map(), pd = 0;\ncv.addEventListener(\"pointerdown\", function(e){ ptr.set(e.pointerId, [e.clientX, e.clientY]); cv.setPointerCapture(e.pointerId); });\ncv.addEventListener(\"pointermove\", function(e){\n  if (!ptr.has(e.pointerId)) return;\n  var prev = ptr.get(e.pointerId);\n  if (ptr.size === 1){ th -= (e.clientX - prev[0]) * .006; ph = clamp(ph - (e.clientY - prev[1]) * .006, .25, 1.4); }\n  ptr.set(e.pointerId, [e.clientX, e.clientY]);\n  if (ptr.size === 2){ var v = Array.from(ptr.values()), d = Math.hypot(v[0][0]-v[1][0], v[0][1]-v[1][1]); if (pd) R = clamp(R - (d - pd) * .05, 10, 44); pd = d; }\n  setCam();\n});\nvar up = function(e){ ptr.delete(e.pointerId); pd = 0; };\ncv.addEventListener(\"pointerup\", up); cv.addEventListener(\"pointercancel\", up);\ncv.addEventListener(\"wheel\", function(e){ e.preventDefault(); R = clamp(R + e.deltaY * .02, 10, 44); setCam(); }, {passive: false});\n\n// render loop\nvar clock = new THREE.Clock();\n(function loop(){\n  requestAnimationFrame(loop);\n  var dt = Math.min(clock.getDelta(), .05);\n  var near = cars.some(function(c){ return c.g.position.x > -10 && c.g.position.x < -7.2; });\n  var want = gateFlag || near; if (want !== gateOpen) setGate(want);\n  arm.rotation.x += ((gateOpen ? Math.PI/2 : 0) - arm.rotation.x) * Math.min(1, dt*5);\n  cars.slice().forEach(function(c){\n    var p = c.path[0]; if (!p) return;\n    var dx = p.x - c.g.position.x, dz = p.z - c.g.position.z, d = Math.hypot(dx, dz);\n    if (d < .05){ c.path.shift(); if (p.act) p.act(c); return; }\n    var st = Math.min(d, c.speed * dt); c.g.position.x += dx/d*st; c.g.position.z += dz/d*st;\n    var diff = ((Math.atan2(dx, dz) - c.g.rotation.y + Math.PI*3) % (Math.PI*2)) - Math.PI; c.g.rotation.y += diff * Math.min(1, dt*8);\n  });\n  if (!tagEl.hidden){\n    var v = new THREE.Vector3(-8.4, 2.2, 2).project(cam);\n    tagEl.style.left = (v.x*.5 + .5) * innerWidth + \"px\"; tagEl.style.top = (-v.y*.5 + .5) * innerHeight + \"px\";\n  }\n  renderer.render(scene, cam);\n})();\n}\n\n/* ---------------- live data ---------------- */\nfunction tick(){\n  fetch(\"/api/parking\", {cache: \"no-store\"})\n    .then(function(r){ return r.json(); })\n    .then(function(s){ panel(s); sync3D(s); })\n    .catch(function(){ $(\"#upd\").textContent = \"Cannot reach Node-RED\"; });\n}\ntick(); setInterval(tick, 2000);\n</script>\n</body>\n</html>\n",
+        "output": "str",
+        "x": 360,
+        "y": 180,
+        "wires": [
+            [
+                "web_page_out"
+            ]
+        ]
+    },
+    {
+        "id": "web_page_out",
+        "type": "http response",
+        "z": "parking_web_tab",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 570,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "web_api_in",
+        "type": "http in",
+        "z": "parking_web_tab",
+        "name": "",
+        "url": "/api/parking",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 280,
+        "wires": [
+            [
+                "web_api_fn"
+            ]
+        ]
+    },
+    {
+        "id": "web_api_fn",
+        "type": "function",
+        "z": "parking_web_tab",
+        "name": "read state + recommend",
+        "func": "const s = flow.get(\"state\") || { P1: \"unknown\", P2: \"unknown\", gate: \"-\", device: \"unknown\", updated: null, log: [] };\nconst h = flow.get(\"hourly\") || {};\n\n// 1) which spot to recommend: first free one (P1 is assumed closest to the gate)\nconst freeSpots = [\"P1\", \"P2\"].filter(k => s[k] === \"free\");\n\n// 2) best / busiest hour from history (needs at least 3 samples per hour)\nconst hours = Object.keys(h).filter(k => h[k].n >= 3).map(k => ({ hour: +k, avg: h[k].sum / h[k].n }));\nhours.sort((a, b) => b.avg - a.avg);\nconst samples = Object.values(h).reduce((a, x) => a + x.n, 0);\n\nconst reco = {\n    spot: freeSpots.length ? freeSpots[0] : null,\n    best: hours.length >= 2 ? hours[0].hour : null,\n    busy: hours.length >= 2 ? hours[hours.length - 1].hour : null,\n    samples: samples\n};\n\n// Show what the website is recommending under this node\nnode.status({\n    fill: reco.spot ? \"green\" : \"red\",\n    shape: \"ring\",\n    text: reco.spot ? \"recommend \" + reco.spot + \" (\" + samples + \" samples)\" : \"no free spot (\" + samples + \" samples)\"\n});\n\nmsg.payload = Object.assign({}, s, { reco: reco });\nmsg.headers = { \"Cache-Control\": \"no-store\" };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 280,
+        "wires": [
+            [
+                "web_api_out"
+            ]
+        ]
+    },
+    {
+        "id": "web_api_out",
+        "type": "http response",
+        "z": "parking_web_tab",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 570,
+        "y": 280,
+        "wires": []
+    },
+    {
+        "id": "web_note",
+        "type": "comment",
+        "z": "parking_web_tab",
+        "name": "Open http://localhost:1880/parking",
+        "info": "",
+        "x": 190,
+        "y": 30,
+        "wires": []
+    },
+    {
+        "id": "783f59c5e7d0fe50",
+        "type": "mqtt-broker",
+        "name": "Local Mosquitto",
+        "broker": "localhost",
+        "port": 1883,
+        "clientid": "node-red-parking",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    }
+]

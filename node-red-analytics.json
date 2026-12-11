@@ -1,0 +1,629 @@
+[
+    {
+        "id": "an_tab_0000001",
+        "type": "tab",
+        "label": "Analytics",
+        "disabled": false,
+        "info": "Reads the PostgreSQL tables and shows them on /dashboard/analytics"
+    },
+    {
+        "id": "an_cmt_000001",
+        "type": "comment",
+        "z": "an_tab_0000001",
+        "name": "Analytics page  ->  http://localhost:1880/dashboard/analytics",
+        "info": "",
+        "x": 290,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "an_inject_0001",
+        "type": "inject",
+        "z": "an_tab_0000001",
+        "name": "every minute",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "1",
+        "topic": "refresh",
+        "x": 140,
+        "y": 120,
+        "wires": [
+            [
+                "an_fn_load_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_btn_period1",
+        "type": "ui-button-group",
+        "z": "an_tab_0000001",
+        "name": "period",
+        "group": "an_grp_over001",
+        "order": 1,
+        "width": "12",
+        "height": "1",
+        "label": "Show",
+        "className": "",
+        "rounded": true,
+        "useThemeColors": true,
+        "passthru": false,
+        "options": [
+            {
+                "label": "Today",
+                "icon": "",
+                "value": "0",
+                "valueType": "str",
+                "color": "#0d74ce"
+            },
+            {
+                "label": "7 days",
+                "icon": "",
+                "value": "7",
+                "valueType": "str",
+                "color": "#0d74ce"
+            },
+            {
+                "label": "30 days",
+                "icon": "",
+                "value": "30",
+                "valueType": "str",
+                "color": "#0d74ce"
+            }
+        ],
+        "topic": "period",
+        "topicType": "str",
+        "x": 130,
+        "y": 180,
+        "wires": [
+            [
+                "an_fn_load_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_load_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "period + load",
+        "func": "// a button was clicked -> remember the period (0 = today, 7 or 30 days)\nif (msg.topic === \"period\") flow.set(\"days\", Number(msg.payload));\n\n// every refresh: send the period to all the queries\nconst days = flow.get(\"days\") ?? 7;\nnode.status({ fill: \"blue\", shape: \"dot\", text: days === 0 ? \"today\" : days + \" days\" });\n\n// output 1 -> the 5 queries, output 2 -> highlight the chosen button\nreturn [{ queryParameters: { days: days } }, { payload: String(days) }];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 340,
+        "y": 150,
+        "wires": [
+            [
+                "an_pg_kpis_001",
+                "an_pg_traf_001",
+                "an_pg_gate_001",
+                "an_pg_spot_001",
+                "an_pg_fail_001"
+            ],
+            [
+                "an_btn_period1"
+            ]
+        ]
+    },
+    {
+        "id": "an_pg_kpis_001",
+        "type": "postgresql",
+        "z": "an_tab_0000001",
+        "name": "KPI numbers",
+        "query": "WITH p AS (SELECT CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                       ELSE localtimestamp - make_interval(days => $days::int) END AS f),\nstays AS (SELECT status, ts, LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts) AS next_ts FROM parking_events)\nSELECT\n  (SELECT COUNT(*) FROM gate_log, p WHERE result = 'opened' AND ts >= p.f)::int            AS entries,\n  (SELECT COUNT(*) FROM gate_log, p WHERE result LIKE 'denied%' AND ts >= p.f)::int        AS denied,\n  (SELECT COUNT(*) FROM parking_events, p WHERE status = 'occupied' AND ts >= p.f)::int    AS arrivals,\n  (SELECT ROUND(AVG(EXTRACT(EPOCH FROM next_ts - ts)) / 60)::int\n     FROM stays, p WHERE status = 'occupied' AND next_ts IS NOT NULL AND ts >= p.f)        AS avg_stay_min,\n  (SELECT EXTRACT(HOUR FROM ts)::int FROM parking_events, p\n     WHERE status = 'occupied' AND ts >= p.f GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1)    AS busiest_hour,\n  (SELECT COUNT(*) FROM failure_log WHERE resolved_at IS NULL)::int                        AS open_failures;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 570,
+        "y": 260,
+        "wires": [
+            [
+                "an_fn_kpis_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_kpis_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "format KPI numbers",
+        "func": "// one row with all the numbers -> nice text for the cards\nconst r = (msg.payload || [])[0] || {};\nconst days = flow.get(\"days\") ?? 7;\nconst two = n => String(n).padStart(2, \"0\");\n\nlet stay = \"-\";\nif (r.avg_stay_min !== null && r.avg_stay_min !== undefined) {\n    const m = r.avg_stay_min;\n    stay = m < 60 ? m + \" min\" : Math.floor(m / 60) + \" h \" + (m % 60) + \" min\";\n}\n\nmsg.payload = {\n    period:   days === 0 ? \"Today\" : \"Last \" + days + \" days\",\n    entries:  r.entries ?? 0,\n    arrivals: r.arrivals ?? 0,\n    denied:   r.denied ?? 0,\n    stay:     stay,\n    busiest:  r.busiest_hour === null || r.busiest_hour === undefined\n                ? \"-\" : two(r.busiest_hour) + \":00 - \" + two((r.busiest_hour + 1) % 24) + \":00\",\n    failures: r.open_failures ?? 0\n};\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 260,
+        "wires": [
+            [
+                "an_ui_kpis_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_pg_traf_001",
+        "type": "postgresql",
+        "z": "an_tab_0000001",
+        "name": "traffic by hour",
+        "query": "WITH p AS (SELECT CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                       ELSE localtimestamp - make_interval(days => $days::int) END AS f)\nSELECT h AS hour, COUNT(e.id)::int AS cars\nFROM generate_series(0, 23) AS h\nLEFT JOIN parking_events e\n       ON e.status = 'occupied' AND EXTRACT(HOUR FROM e.ts) = h AND e.ts >= (SELECT f FROM p)\nGROUP BY h\nORDER BY h;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 570,
+        "y": 360,
+        "wires": [
+            [
+                "an_fn_traf_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_traf_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "format traffic by hour",
+        "func": "// 24 rows (hour, cars) -> chart points {label, value}\nlet rows = msg.payload || [];\n\n// hide the empty night hours, but always show at least 07:00 - 18:00\nconst busy = rows.filter(r => r.cars > 0).map(r => r.hour);\nconst from = Math.min(7, ...busy);\nconst to   = Math.max(18, ...busy);\nrows = rows.filter(r => r.hour >= from && r.hour <= to);\n\nmsg.payload = rows.map(r => ({\n    label: String(r.hour).padStart(2, \"0\") + \":00\",\n    value: r.cars\n}));\n\n// cars are whole numbers: no 0.5 steps on the y-axis\nmsg.ui_update = { chartOptions: { yAxis: { minInterval: 1 } } };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 360,
+        "wires": [
+            [
+                "an_ui_traf_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_pg_gate_001",
+        "type": "postgresql",
+        "z": "an_tab_0000001",
+        "name": "gate results",
+        "query": "WITH p AS (SELECT CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                       ELSE localtimestamp - make_interval(days => $days::int) END AS f)\nSELECT result, COUNT(*)::int AS n\nFROM gate_log, p\nWHERE ts >= p.f AND result IN ('opened', 'denied_card', 'denied_full')\nGROUP BY result\nORDER BY array_position(ARRAY['opened', 'denied_card', 'denied_full'], result);",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 570,
+        "y": 460,
+        "wires": [
+            [
+                "an_fn_gate_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_gate_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "format gate results",
+        "func": "// rows (result, n) -> chart points with friendly names\nconst names = { opened: \"Entered\", denied_card: \"Unknown card\", denied_full: \"Lot full\" };\nmsg.payload = (msg.payload || []).map(r => ({ label: names[r.result] || r.result, value: r.n }));\n\n// keep the slices clean: names are already in the legend above the chart\nmsg.ui_update = { chartOptions: { series: [{ label: { show: false }, labelLine: { show: false } }] } };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 460,
+        "wires": [
+            [
+                "an_ui_gate_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_pg_spot_001",
+        "type": "postgresql",
+        "z": "an_tab_0000001",
+        "name": "spot usage",
+        "query": "WITH p AS (SELECT CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                       ELSE localtimestamp - make_interval(days => $days::int) END AS f),\ne AS (SELECT spot_id, status, ts,\n             COALESCE(LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts), localtimestamp) AS next_ts\n      FROM parking_events),\nd AS (SELECT spot_id, status,\n             EXTRACT(EPOCH FROM LEAST(next_ts, localtimestamp) - GREATEST(ts, p.f)) AS secs\n      FROM e, p WHERE next_ts > p.f)\nSELECT spot_id AS spot,\n       ROUND(100.0 * COALESCE(SUM(secs) FILTER (WHERE status = 'occupied'), 0) / NULLIF(SUM(secs), 0))::int AS pct\nFROM d\nGROUP BY spot_id\nORDER BY spot_id;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 570,
+        "y": 560,
+        "wires": [
+            [
+                "an_fn_spot_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_spot_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "format spot usage",
+        "func": "// rows (spot, pct) -> chart points\nmsg.payload = (msg.payload || []).map(r => ({ label: r.spot, value: r.pct }));\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 560,
+        "wires": [
+            [
+                "an_ui_spot_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_pg_fail_001",
+        "type": "postgresql",
+        "z": "an_tab_0000001",
+        "name": "recent failures",
+        "query": "SELECT component AS \"Part\",\n       type AS \"Problem\",\n       to_char(detected_at, 'DD Mon HH24:MI') AS \"Detected\",\n       CASE WHEN resolved_at IS NULL THEN 'still open'\n            ELSE to_char(resolved_at - detected_at, 'HH24:MI:SS') END AS \"Down for\"\nFROM failure_log\nORDER BY id DESC\nLIMIT 8;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 570,
+        "y": 660,
+        "wires": [
+            [
+                "an_fn_fail_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_fn_fail_001",
+        "type": "function",
+        "z": "an_tab_0000001",
+        "name": "format recent failures",
+        "func": "// the rows are already in table form\nmsg.payload = msg.payload || [];\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 660,
+        "wires": [
+            [
+                "an_ui_fail_001"
+            ]
+        ]
+    },
+    {
+        "id": "an_ui_kpis_001",
+        "type": "ui-template",
+        "z": "an_tab_0000001",
+        "group": "an_grp_over001",
+        "page": "",
+        "ui": "",
+        "name": "KPI cards",
+        "order": 2,
+        "width": "12",
+        "height": "0",
+        "head": "",
+        "format": "<template>\n  <div class=\"an\" v-if=\"msg && msg.payload\">\n    <div class=\"period\">{{ msg.payload.period }}</div>\n    <div class=\"kpis\">\n      <div class=\"kpi\">\n        <span class=\"lbl\">Cars entered</span>\n        <span class=\"num\">{{ msg.payload.entries }}</span>\n        <span class=\"hint\">opened by card</span>\n      </div>\n      <div class=\"kpi\">\n        <span class=\"lbl\">Spot arrivals</span>\n        <span class=\"num\">{{ msg.payload.arrivals }}</span>\n        <span class=\"hint\">seen by the sensors</span>\n      </div>\n      <div class=\"kpi\">\n        <span class=\"lbl\">Average stay</span>\n        <span class=\"num\">{{ msg.payload.stay }}</span>\n        <span class=\"hint\">per parked car</span>\n      </div>\n      <div class=\"kpi accent\">\n        <span class=\"lbl\">Busiest hour</span>\n        <span class=\"num\">{{ msg.payload.busiest }}</span>\n        <span class=\"hint\">most cars arrive</span>\n      </div>\n      <div class=\"kpi\" :class=\"{ warn: msg.payload.denied > 0 }\">\n        <span class=\"lbl\">Denied at gate</span>\n        <span class=\"num\">{{ msg.payload.denied }}</span>\n        <span class=\"hint\">unknown card or lot full</span>\n      </div>\n      <div class=\"kpi\" :class=\"msg.payload.failures > 0 ? 'bad' : 'good'\">\n        <span class=\"lbl\">Open failures</span>\n        <span class=\"num\">{{ msg.payload.failures }}</span>\n        <span class=\"hint\">{{ msg.payload.failures > 0 ? 'needs attention' : 'all working' }}</span>\n      </div>\n    </div>\n  </div>\n  <div class=\"an loading\" v-else>Loading analytics...</div>\n</template>\n\n<style scoped>\n.an { width: 100%; }\n.period { font-size: 13px; color: #60646c; margin: 0 0 10px 2px; }\n.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }\n.kpi { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 10px;\n       background: #f9f9fb; border: 1px solid #e8e8ec; border-left: 4px solid #0d74ce; }\n.kpi .lbl  { font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: #60646c; }\n.kpi .num  { font-size: 26px; font-weight: 700; color: #1c2024; font-variant-numeric: tabular-nums; line-height: 1.15; }\n.kpi .hint { font-size: 12px; color: #8b8d98; }\n.kpi.accent { border-left-color: #8e4ec6; }\n.kpi.warn   { border-left-color: #f76b15; }\n.kpi.bad    { border-left-color: #e5484d; background: #fff7f7; }\n.kpi.good   { border-left-color: #30a46c; }\n.loading { color: #8b8d98; padding: 12px; }\n</style>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1030,
+        "y": 260,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "an_ui_traf_001",
+        "type": "ui-chart",
+        "z": "an_tab_0000001",
+        "group": "an_grp_traf001",
+        "name": "Cars arriving, by hour of day",
+        "label": "Cars arriving, by hour of day",
+        "order": 1,
+        "chartType": "bar",
+        "category": "Cars",
+        "categoryType": "str",
+        "xAxisLabel": "",
+        "xAxisProperty": "label",
+        "xAxisPropertyType": "property",
+        "xAxisType": "category",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "cars",
+        "yAxisProperty": "value",
+        "yAxisPropertyType": "property",
+        "ymin": "0",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 4,
+        "showLegend": false,
+        "removeOlder": 1,
+        "removeOlderUnit": "3600",
+        "removeOlderPoints": "",
+        "colors": [
+            "#0d74ce"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": 0,
+        "height": 8,
+        "className": "",
+        "interpolation": "linear",
+        "x": 1040,
+        "y": 360,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "an_ui_gate_001",
+        "type": "ui-chart",
+        "z": "an_tab_0000001",
+        "group": "an_grp_gate001",
+        "name": "Card taps at the gate",
+        "label": "Card taps at the gate",
+        "order": 1,
+        "chartType": "doughnut",
+        "category": "Taps",
+        "categoryType": "str",
+        "xAxisLabel": "",
+        "xAxisProperty": "label",
+        "xAxisPropertyType": "property",
+        "xAxisType": "radial",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "",
+        "yAxisProperty": "value",
+        "yAxisPropertyType": "property",
+        "ymin": "0",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 4,
+        "showLegend": true,
+        "removeOlder": 1,
+        "removeOlderUnit": "3600",
+        "removeOlderPoints": "",
+        "colors": [
+            "#30a46c",
+            "#e5484d",
+            "#f76b15",
+            "#8e4ec6"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": 0,
+        "height": 8,
+        "className": "",
+        "interpolation": "linear",
+        "x": 1040,
+        "y": 460,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "an_ui_spot_001",
+        "type": "ui-chart",
+        "z": "an_tab_0000001",
+        "group": "an_grp_spot001",
+        "name": "Time occupied (%)",
+        "label": "Time occupied (%)",
+        "order": 1,
+        "chartType": "bar",
+        "category": "Occupied %",
+        "categoryType": "str",
+        "xAxisLabel": "",
+        "xAxisProperty": "label",
+        "xAxisPropertyType": "property",
+        "xAxisType": "category",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "%",
+        "yAxisProperty": "value",
+        "yAxisPropertyType": "property",
+        "ymin": "0",
+        "ymax": "100",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 4,
+        "showLegend": false,
+        "removeOlder": 1,
+        "removeOlderUnit": "3600",
+        "removeOlderPoints": "",
+        "colors": [
+            "#8e4ec6"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": 0,
+        "height": 6,
+        "className": "",
+        "interpolation": "linear",
+        "x": 1040,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "an_ui_fail_001",
+        "type": "ui-table",
+        "z": "an_tab_0000001",
+        "group": "an_grp_fail001",
+        "name": "failures table",
+        "label": "",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "maxrows": 8,
+        "passthru": false,
+        "autocols": true,
+        "showSearch": false,
+        "deselect": true,
+        "selectionType": "none",
+        "columns": [],
+        "mobileBreakpoint": "sm",
+        "mobileBreakpointType": "defaults",
+        "action": "replace",
+        "className": "",
+        "x": 1030,
+        "y": 660,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "an_page_000001",
+        "type": "ui-page",
+        "name": "Analytics",
+        "ui": "20c3c1193b085206",
+        "path": "/analytics",
+        "icon": "chart-bar",
+        "layout": "grid",
+        "theme": "818cd265176a6f0f",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "order": 2,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "an_grp_over001",
+        "type": "ui-group",
+        "name": "Overview",
+        "page": "an_page_000001",
+        "width": "12",
+        "height": "1",
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "an_grp_traf001",
+        "type": "ui-group",
+        "name": "Traffic time",
+        "page": "an_page_000001",
+        "width": "8",
+        "height": "1",
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "an_grp_gate001",
+        "type": "ui-group",
+        "name": "Gate results",
+        "page": "an_page_000001",
+        "width": "4",
+        "height": "1",
+        "order": 3,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "an_grp_spot001",
+        "type": "ui-group",
+        "name": "Spot usage",
+        "page": "an_page_000001",
+        "width": "4",
+        "height": "1",
+        "order": 4,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "an_grp_fail001",
+        "type": "ui-group",
+        "name": "Recent failures",
+        "page": "an_page_000001",
+        "width": "8",
+        "height": "1",
+        "order": 5,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    }
+]

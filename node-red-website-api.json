@@ -1,0 +1,1164 @@
+[
+    {
+        "id": "wa_tab_000001",
+        "type": "tab",
+        "label": "Website API",
+        "disabled": false,
+        "info": "REST API for the React website (JSON).\nSign in: POST /api/web/auth/login, session cookie 'sid'.\nLive data for signed-in users; business analytics for admins. No names or card numbers are ever returned."
+    },
+    {
+        "id": "wa_cmt_00001",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Website API  ->  /api/web/...   (the first account you register becomes the admin)",
+        "info": "",
+        "x": 330,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "wa_cmt_00002",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Data: state + busyness for every signed-in user, the business numbers for admins only",
+        "info": "",
+        "x": 160,
+        "y": 70,
+        "wires": []
+    },
+    {
+        "id": "wa_in_000000",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "current state of every spot",
+        "url": "/api/web/state",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 240,
+        "y": 100,
+        "wires": [
+            [
+                "wa_au_000000"
+            ]
+        ]
+    },
+    {
+        "id": "wa_au_000000",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 100,
+        "wires": [
+            [
+                "wa_pg_000000"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_pg_000000",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "state",
+        "query": "SELECT DISTINCT ON (spot_id) spot_id AS spot, status, ts\nFROM parking_events\nORDER BY spot_id, ts DESC;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 700,
+        "y": 100,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_in_000001",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "how full the lot usually is at each hour",
+        "url": "/api/web/busyness",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 240,
+        "y": 160,
+        "wires": [
+            [
+                "wa_au_000001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_au_000001",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 160,
+        "wires": [
+            [
+                "wa_pg_000001"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_pg_000001",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "busyness",
+        "query": "WITH p AS (SELECT GREATEST(\n             CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                  ELSE localtimestamp - make_interval(days => $days::int) END,\n             (SELECT MIN(ts) FROM parking_events)) AS f),\n-- every occupied period of every spot (from \"occupied\" until the next event)\ne AS (SELECT status, ts, COALESCE(LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts), localtimestamp) AS next_ts\n      FROM parking_events),\nocc AS (SELECT GREATEST(e.ts, p.f) AS s, LEAST(e.next_ts, localtimestamp) AS t\n        FROM e, p WHERE e.status = 'occupied' AND e.next_ts > p.f),\n-- one row per clock hour in the period\nb AS (SELECT gs AS bs, gs + interval '1 hour' AS be\n      FROM p, generate_series(date_trunc('hour', p.f), date_trunc('hour', localtimestamp), interval '1 hour') AS gs),\n-- occupied seconds inside each clock hour\nper AS (SELECT b.bs, COALESCE(SUM(EXTRACT(EPOCH FROM LEAST(occ.t, b.be) - GREATEST(occ.s, b.bs))), 0) AS secs\n        FROM b LEFT JOIN occ ON occ.t > b.bs AND occ.s < b.be\n        GROUP BY b.bs),\nn AS (SELECT GREATEST(COUNT(DISTINCT spot_id), 1) AS spots FROM parking_events)\n-- average per hour of the day, as % of all spots\nSELECT EXTRACT(HOUR FROM per.bs)::int AS hour,\n       ROUND(100 * AVG(per.secs) / (3600 * n.spots))::int AS pct,\n       COUNT(*)::int AS samples\nFROM per, n\nGROUP BY 1, n.spots\nORDER BY 1;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 700,
+        "y": 160,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_in_000002",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "business KPIs for the period",
+        "url": "/api/web/summary",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 240,
+        "y": 220,
+        "wires": [
+            [
+                "wa_au_000002"
+            ]
+        ]
+    },
+    {
+        "id": "wa_au_000002",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "admin?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\nif (s.role !== \"admin\") {\n    msg.statusCode = 403;\n    msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 220,
+        "wires": [
+            [
+                "wa_pg_000002"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_pg_000002",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "summary",
+        "query": "WITH p AS (SELECT GREATEST(\n             CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                  ELSE localtimestamp - make_interval(days => $days::int) END,\n             (SELECT MIN(ts) FROM parking_events)) AS f),\nn    AS (SELECT GREATEST(COUNT(DISTINCT spot_id), 1) AS spots FROM parking_events),\nlen  AS (SELECT GREATEST(EXTRACT(EPOCH FROM localtimestamp - p.f), 1) AS secs FROM p),\ne    AS (SELECT status, ts, LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts) AS real_next,\n                COALESCE(LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts), localtimestamp) AS next_ts\n         FROM parking_events),\nocc  AS (SELECT COALESCE(SUM(EXTRACT(EPOCH FROM LEAST(next_ts, localtimestamp) - GREATEST(ts, p.f))), 0) AS secs\n         FROM e, p WHERE status = 'occupied' AND next_ts > p.f),\narr  AS (SELECT COUNT(*) AS cars,\n                AVG(EXTRACT(EPOCH FROM real_next - ts)) FILTER (WHERE real_next IS NOT NULL) AS stay\n         FROM e, p WHERE status = 'occupied' AND ts >= p.f),\ng    AS (SELECT COUNT(*) FILTER (WHERE result = 'opened')      AS entered,\n                COUNT(*) FILTER (WHERE result = 'denied_full') AS full,\n                COUNT(*) FILTER (WHERE result = 'denied_card') AS unknown\n         FROM gate_log, p WHERE ts >= p.f),\ndown AS (SELECT COALESCE(SUM(GREATEST(0, EXTRACT(EPOCH FROM COALESCE(resolved_at, localtimestamp) - GREATEST(detected_at, p.f)))), 0) AS secs\n         FROM failure_log, p WHERE component = 'esp32' AND COALESCE(resolved_at, localtimestamp) > p.f)\nSELECT\n  n.spots::int                                                         AS spots,\n  ROUND(100 * occ.secs / (len.secs * n.spots))::int                    AS occupancy_pct,   -- average % of spots in use\n  arr.cars::int                                                        AS arrivals,\n  ROUND(arr.cars / n.spots / GREATEST(len.secs / 86400, 1), 1)::float  AS turnover,        -- cars per spot per day\n  ROUND(arr.stay / 60)::int                                            AS avg_stay_min,\n  g.entered::int                                                       AS entered,\n  g.full::int                                                          AS turned_away,     -- had a valid card, lot was full\n  g.unknown::int                                                       AS unknown_cards,\n  CASE WHEN g.entered + g.full > 0\n       THEN ROUND(100.0 * g.full / (g.entered + g.full))::int END      AS lost_demand_pct,\n  GREATEST(0, ROUND(100 - 100 * down.secs / len.secs, 1))::float       AS uptime_pct,       -- ESP32 online time\n  (SELECT COUNT(*) FROM failure_log WHERE resolved_at IS NULL)::int    AS open_failures\nFROM n, len, occ, arr, g, down;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 700,
+        "y": 220,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_in_000003",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "cars per day + turned away per day",
+        "url": "/api/web/daily",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 240,
+        "y": 280,
+        "wires": [
+            [
+                "wa_au_000003"
+            ]
+        ]
+    },
+    {
+        "id": "wa_au_000003",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "admin?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\nif (s.role !== \"admin\") {\n    msg.statusCode = 403;\n    msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 280,
+        "wires": [
+            [
+                "wa_pg_000003"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_pg_000003",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "daily",
+        "query": "WITH p AS (SELECT GREATEST(\n             CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                  ELSE localtimestamp - make_interval(days => $days::int) END,\n             (SELECT date_trunc('day', MIN(ts)) FROM parking_events)) AS f),\ndays AS (SELECT gs::date AS day\n         FROM p, generate_series(date_trunc('day', p.f), date_trunc('day', localtimestamp), interval '1 day') AS gs),\nc AS (SELECT ts::date AS day, COUNT(*) AS cars FROM parking_events, p\n      WHERE status = 'occupied' AND ts >= p.f GROUP BY 1),\nt AS (SELECT ts::date AS day, COUNT(*) AS full FROM gate_log, p\n      WHERE result = 'denied_full' AND ts >= p.f GROUP BY 1)\nSELECT to_char(days.day, 'YYYY-MM-DD')  AS day,\n       EXTRACT(ISODOW FROM days.day)::int AS dow,       -- 1 = Monday ... 7 = Sunday\n       COALESCE(c.cars, 0)::int          AS cars,\n       COALESCE(t.full, 0)::int          AS turned_away\nFROM days\nLEFT JOIN c USING (day)\nLEFT JOIN t USING (day)\nORDER BY days.day;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 700,
+        "y": 280,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_in_000004",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "% of time each spot was occupied",
+        "url": "/api/web/spots",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 240,
+        "y": 340,
+        "wires": [
+            [
+                "wa_au_000004"
+            ]
+        ]
+    },
+    {
+        "id": "wa_au_000004",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "admin?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\nif (s.role !== \"admin\") {\n    msg.statusCode = 403;\n    msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 340,
+        "wires": [
+            [
+                "wa_pg_000004"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_pg_000004",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "spots",
+        "query": "WITH p AS (SELECT GREATEST(\n             CASE WHEN $days::int = 0 THEN date_trunc('day', localtimestamp)\n                  ELSE localtimestamp - make_interval(days => $days::int) END,\n             (SELECT MIN(ts) FROM parking_events)) AS f),\ne AS (SELECT spot_id, status, ts,\n             COALESCE(LEAD(ts) OVER (PARTITION BY spot_id ORDER BY ts), localtimestamp) AS next_ts\n      FROM parking_events),\nd AS (SELECT spot_id, status,\n             EXTRACT(EPOCH FROM LEAST(next_ts, localtimestamp) - GREATEST(ts, p.f)) AS secs\n      FROM e, p WHERE next_ts > p.f)\nSELECT spot_id AS spot,\n       ROUND(100.0 * COALESCE(SUM(secs) FILTER (WHERE status = 'occupied'), 0) / NULLIF(SUM(secs), 0))::int AS pct\nFROM d\nGROUP BY spot_id\nORDER BY spot_id;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 700,
+        "y": 340,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_cmt_00003",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Sign up / sign in / sign out",
+        "info": "",
+        "x": 180,
+        "y": 410,
+        "wires": []
+    },
+    {
+        "id": "wa_reg_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "register",
+        "url": "/api/web/auth/register",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 440,
+        "wires": [
+            [
+                "wa_reg_chk"
+            ]
+        ]
+    },
+    {
+        "id": "wa_reg_chk",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "check new account",
+        "func": "// a new person signs up: check the form and hash the password\nconst b = msg.payload || {};\nconst id = String(b.university_id || \"\").trim();\nconst name = String(b.full_name || \"\").trim();\nconst pw = String(b.password || \"\");\nconst bad = (t) => { msg.statusCode = 400; msg.payload = { error: t }; return [null, msg]; };\n\nif (!/^[A-Za-z0-9]{3,20}$/.test(id)) return bad(\"University ID: 3 to 20 letters or digits.\");\nif (name.length < 2 || name.length > 100) return bad(\"Please enter your full name.\");\nif (pw.length < 8 || pw.length > 100) return bad(\"Password: 8 to 100 characters.\");\n\n// never store the password itself: random salt + scrypt hash\nconst salt = crypto.randomBytes(16).toString(\"hex\");\nconst hash = salt + \":\" + crypto.scryptSync(pw, salt, 64).toString(\"hex\");\n\n// mock card and car plate for the simulation (until real ones are given)\nconst hex = () => crypto.randomBytes(1).toString(\"hex\").toUpperCase();\nconst card = [hex(), hex(), hex(), hex()].join(\":\");                 // e.g. 4A:7F:12:C3\nconst L = \"ABCDEFGHJKLMNPRSTUVWXYZ\";\nconst plate = L[crypto.randomInt(L.length)] + L[crypto.randomInt(L.length)] + \"-\" + crypto.randomInt(1000, 10000);  // e.g. NA-4821\n\nmsg.queryParameters = { u: id, n: name, h: hash, c: card, pl: plate };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 470,
+        "y": 440,
+        "wires": [
+            [
+                "wa_reg_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_reg_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "add user",
+        "query": "-- the very first account becomes an approved admin, everybody else waits for approval\nWITH first AS (SELECT NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND status = 'approved') AS yes)\nINSERT INTO users (university_id, full_name, password_hash, rfid_uid, car_plate, role, status)\nSELECT $u, $n, $h, $c, $pl,\n       CASE WHEN first.yes THEN 'admin'::user_role ELSE 'doctor'::user_role END,\n       CASE WHEN first.yes THEN 'approved'::user_status ELSE 'pending'::user_status END\nFROM first\nON CONFLICT (university_id) DO NOTHING\nRETURNING role, status;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 690,
+        "y": 440,
+        "wires": [
+            [
+                "wa_reg_ok"
+            ]
+        ]
+    },
+    {
+        "id": "wa_reg_ok",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "registered?",
+        "func": "const row = (msg.payload || [])[0];\nif (!row) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"This university ID is already registered.\" };\n    return msg;\n}\nmsg.payload = { ok: true, role: row.role, status: row.status };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 880,
+        "y": 440,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_log_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "login",
+        "url": "/api/web/auth/login",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 500,
+        "wires": [
+            [
+                "wa_log_chk"
+            ]
+        ]
+    },
+    {
+        "id": "wa_log_chk",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "read login form",
+        "func": "const b = msg.payload || {};\n// 5 wrong passwords from the same address -> wait 5 minutes\nconst f = (flow.get(\"loginFails\") || {})[msg.req.ip];\nif (f && f.until > Date.now()) {\n    msg.statusCode = 429;\n    msg.payload = { error: \"Too many tries. Wait 5 minutes.\" };\n    return [null, msg];\n}\nmsg.cred = { u: String(b.university_id || \"\").trim().slice(0, 20), p: String(b.password || \"\").slice(0, 100) };\nmsg.queryParameters = { u: msg.cred.u };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 500,
+        "wires": [
+            [
+                "wa_log_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_log_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "find user",
+        "query": "SELECT id, university_id, full_name, password_hash, role, status, rfid_uid, car_plate\nFROM users\nWHERE university_id = $u;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 680,
+        "y": 500,
+        "wires": [
+            [
+                "wa_log_ok"
+            ]
+        ]
+    },
+    {
+        "id": "wa_log_ok",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "check password + start session",
+        "func": "const row = (msg.payload || [])[0];\nconst p = msg.cred.p;\ndelete msg.cred;\n\n// compare the typed password with the stored salt:hash\nlet ok = false;\ntry {\n    const parts = row ? String(row.password_hash).split(\":\") : [];\n    if (parts.length === 2) {\n        const t = crypto.scryptSync(p, parts[0], 64);\n        ok = crypto.timingSafeEqual(t, Buffer.from(parts[1], \"hex\"));\n    } else {\n        crypto.scryptSync(p, \"0000000000000000\", 64);   // same work for unknown users\n    }\n} catch (e) { ok = false; }\n\nconst ip = msg.req.ip;\nconst fails = flow.get(\"loginFails\") || {};\nif (!ok) {\n    let f = fails[ip] || { n: 0, until: 0 };\n    if (f.until && f.until < Date.now()) f = { n: 0, until: 0 };\n    f.n++;\n    if (f.n >= 5) { f.n = 0; f.until = Date.now() + 5 * 60 * 1000; }\n    fails[ip] = f;\n    flow.set(\"loginFails\", fails);\n    msg.statusCode = 401;\n    msg.payload = { error: \"Wrong university ID or password.\" };\n    return msg;\n}\ndelete fails[ip];\nflow.set(\"loginFails\", fails);\n\nif (row.status !== \"approved\") {\n    msg.statusCode = 403;\n    msg.payload = { error: row.status === \"pending\" ? \"Your account is waiting for admin approval.\" : \"Your account was rejected.\" };\n    return msg;\n}\n\n// new session: random id in a cookie the page's JavaScript cannot read (httpOnly)\nconst sid = crypto.randomBytes(24).toString(\"hex\");\nconst sessions = global.get(\"webSessions\") || {};\nconst now = Date.now();\nfor (const k in sessions) if (sessions[k].exp < now) delete sessions[k];\nsessions[sid] = { id: row.id, university_id: row.university_id, name: row.full_name, role: row.role,\n                  card: row.rfid_uid, plate: row.car_plate, exp: now + 8 * 3600 * 1000 };\nglobal.set(\"webSessions\", sessions);\n\nmsg.cookies = { sid: { value: sid, httpOnly: true, sameSite: \"Lax\", path: \"/\", maxAge: 8 * 3600 * 1000 } };\n// the card number is only used by the page to recognise \"my car\"; it is never displayed\nmsg.payload = { user: { id: row.id, university_id: row.university_id, name: row.full_name, role: row.role,\n                        card: row.rfid_uid, plate: row.car_plate } };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 940,
+        "y": 500,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_me_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "who am I?",
+        "url": "/api/web/auth/me",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 560,
+        "wires": [
+            [
+                "wa_me_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_me_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "current user",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return msg;\n}\nmsg.payload = { user: { id: s.id, university_id: s.university_id, name: s.name, role: s.role, card: s.card, plate: s.plate } };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 560,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_out_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "logout",
+        "url": "/api/web/auth/logout",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 620,
+        "wires": [
+            [
+                "wa_out_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_out_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "end session",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst sessions = global.get(\"webSessions\") || {};\nif (sid && sessions[sid]) {\n    delete sessions[sid];\n    global.set(\"webSessions\", sessions);\n}\nmsg.cookies = { sid: null };     // delete the cookie in the browser\nmsg.payload = { ok: true };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 620,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_cmt_00005",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Website 'Drive to the gate': Node-RED decides with the database and publishes the gate event like the ESP32",
+        "info": "",
+        "x": 400,
+        "y": 690,
+        "wires": []
+    },
+    {
+        "id": "wa_tap_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "tap my card",
+        "url": "/api/web/gate/tap",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 720,
+        "wires": [
+            [
+                "wa_tap_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 720,
+        "wires": [
+            [
+                "wa_tap_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "my account + free spots",
+        "query": "SELECT u.status, u.rfid_uid AS card, u.car_plate AS plate,\n       -- spots whose newest sensor reading is \"free\"\n       ARRAY(SELECT spot FROM (SELECT DISTINCT ON (spot_id) spot_id AS spot, status\n                               FROM parking_events ORDER BY spot_id, ts DESC) s\n             WHERE s.status = 'free' ORDER BY spot) AS free_spots\nFROM users u\nWHERE u.id = $me::int;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 690,
+        "y": 720,
+        "wires": [
+            [
+                "wa_tap_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "gate decision",
+        "func": "const u = (msg.payload || [])[0];\nconst now = Date.now();\n\n// is my car already in the lot? (set below when the gate opens, cleared when my spot becomes free)\nconst parked = flow.get(\"parked\") || {};\nfor (const k in parked) if (!parked[k].confirmed && parked[k].until < now) delete parked[k];   // never parked\nif (parked[msg.user.id]) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is already in the lot (\" + parked[msg.user.id].spot + \").\" };\n    return [null, null, msg];\n}\n\n// one tap per user every 8 seconds\nconst last = flow.get(\"lastTap\") || {};\nif (last[msg.user.id] && now - last[msg.user.id] < 8000) {\n    msg.statusCode = 429;\n    msg.payload = { error: \"Wait a few seconds before tapping again.\" };\n    return [null, null, msg];\n}\nlast[msg.user.id] = now;\nflow.set(\"lastTap\", last);\n\n// a spot given to another web tap in the last 60 s is reserved\nconst reserved = flow.get(\"reserved\") || {};\nfor (const k in reserved) if (reserved[k] < now) delete reserved[k];\nconst free = ((u && u.free_spots) || []).filter((s) => !reserved[s]);\n\nlet result, spot = null;\nif (!u || u.status !== \"approved\" || !u.card) result = \"denied\";\nelse if (!free.length) result = \"full\";\nelse {\n    result = \"opened\";\n    spot = free[0];\n    reserved[spot] = now + 60000;\n    // my car is inside now; the sensor of that spot has 60 s to confirm it\n    parked[msg.user.id] = { spot: spot, confirmed: false, until: now + 60000 };\n}\nflow.set(\"reserved\", reserved);\nflow.set(\"parked\", parked);\n\n// same JSON as the ESP32 publishes, so the database flow and the website handle it the same way\nconst event = { result: result, uid: u ? u.card : null, spot: spot, source: \"web\" };\nconst gateMsg = { topic: \"najah/parking/A/gate\", payload: JSON.stringify(event) };\nconst closeMsg = result === \"opened\" ? { topic: \"najah/parking/A/gate\", payload: JSON.stringify({ result: \"closed\" }) } : null;\n\n// the website car is simulated: after 6 s (time to drive in) its spot reports \"occupied\",\n// like the ESP32 sensor would, so the database, the analytics and every browser see it\nconst parkMsg = spot ? { topic: \"najah/parking/A/\" + spot, retain: true,\n                         payload: JSON.stringify({ status: \"occupied\", distance: 35, source: \"web\" }) } : null;\n\nmsg.payload = { result: result, spot: spot };\n// 1 -> MQTT now, 2 -> MQTT after 3 s (gate closes), 3 -> answer the browser, 4 -> MQTT after 6 s (parked)\nreturn [gateMsg, closeMsg, msg, parkMsg];",
+        "outputs": 4,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 900,
+        "y": 720,
+        "wires": [
+            [
+                "wa_tap_mq"
+            ],
+            [
+                "wa_tap_dl"
+            ],
+            [
+                "wa_res_00001"
+            ],
+            [
+                "wa_tap_dl6"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_dl6",
+        "type": "delay",
+        "z": "wa_tab_000001",
+        "name": "parked after 6 s",
+        "pauseType": "delay",
+        "timeout": "6",
+        "timeoutUnits": "seconds",
+        "rate": "1",
+        "nbRateUnits": "1",
+        "rateUnits": "second",
+        "randomFirst": "1",
+        "randomLast": "5",
+        "randomUnits": "seconds",
+        "drop": false,
+        "allowrate": false,
+        "outputs": 1,
+        "x": 1110,
+        "y": 800,
+        "wires": [
+            [
+                "wa_tap_mq"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_dl",
+        "type": "delay",
+        "z": "wa_tab_000001",
+        "name": "close after 3 s",
+        "pauseType": "delay",
+        "timeout": "3",
+        "timeoutUnits": "seconds",
+        "rate": "1",
+        "nbRateUnits": "1",
+        "rateUnits": "second",
+        "randomFirst": "1",
+        "randomLast": "5",
+        "randomUnits": "seconds",
+        "drop": false,
+        "allowrate": false,
+        "outputs": 1,
+        "x": 1110,
+        "y": 760,
+        "wires": [
+            [
+                "wa_tap_mq"
+            ]
+        ]
+    },
+    {
+        "id": "wa_tap_mq",
+        "type": "mqtt out",
+        "z": "wa_tab_000001",
+        "name": "publish (gate / spot)",
+        "topic": "",
+        "qos": "0",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "783f59c5e7d0fe50",
+        "x": 1300,
+        "y": 720,
+        "wires": []
+    },
+    {
+        "id": "wa_my_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "is my car inside?",
+        "url": "/api/web/mycar",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 800,
+        "wires": [
+            [
+                "wa_my_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_my_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "my car",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return msg;\n}\nconst parked = flow.get(\"parked\") || {};\nconst p = parked[s.id];\nif (p && !p.confirmed && p.until < Date.now()) {     // the sensor never confirmed it -> not inside\n    delete parked[s.id];\n    flow.set(\"parked\", parked);\n}\nconst me = parked[s.id];\nmsg.payload = me ? { inside: true, spot: me.spot, confirmed: me.confirmed } : { inside: false };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 800,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_lv_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "leave the lot",
+        "url": "/api/web/gate/leave",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 860,
+        "wires": [
+            [
+                "wa_lv_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_lv_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 860,
+        "wires": [
+            [
+                "wa_lv_fn"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_lv_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "drive out",
+        "func": "const parked = flow.get(\"parked\") || {};\nconst me = parked[msg.user.id];\nif (!me) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is not in the lot.\" };\n    return [null, msg];\n}\nif (!me.confirmed) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is still parking. Try again in a moment.\" };\n    return [null, msg];\n}\n// the car drives away: its spot reports \"free\" (retained, like the ESP32),\n// and \"track parked cars\" below removes me from the list\nconst freeMsg = { topic: \"najah/parking/A/\" + me.spot, retain: true,\n                  payload: JSON.stringify({ status: \"free\", distance: 250, source: \"web\" }) };\nmsg.payload = { ok: true, spot: me.spot };\nreturn [freeMsg, msg];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 680,
+        "y": 860,
+        "wires": [
+            [
+                "wa_tap_mq"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_trk_mq",
+        "type": "mqtt in",
+        "z": "wa_tab_000001",
+        "name": "spot sensors",
+        "topic": "najah/parking/A/+",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 210,
+        "y": 920,
+        "wires": [
+            [
+                "wa_trk_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_trk_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "track parked cars",
+        "func": "// keeps flow \"parked\" (user -> spot) in step with the real sensors\nconst key = msg.topic.split(\"/\").pop();\nif (!/^P\\d+$/.test(key)) return null;                  // only P1, P2 ...\nlet p = msg.payload;\nif (typeof p === \"string\" && p.trim().startsWith(\"{\")) { try { p = JSON.parse(p); } catch (e) { } }\nconst status = typeof p === \"object\" && p ? p.status : String(p);\n\nconst parked = flow.get(\"parked\") || {};\nconst history = [];                                   // rows for that user's \"My activity\"\nfor (const id in parked) {\n    if (parked[id].spot !== key) continue;\n    if (status === \"occupied\" && !parked[id].confirmed) {          // the sensor sees my car\n        parked[id].confirmed = true;\n        history.push({ queryParameters: { uid: Number(id), r: \"parked \" + key } });\n    } else if (status === \"free\" && parked[id].confirmed) {        // my car drove away\n        delete parked[id];\n        history.push({ queryParameters: { uid: Number(id), r: \"left \" + key } });\n    }\n}\nflow.set(\"parked\", parked);\n\n// the sensor now knows the real state of this spot, so a web reservation is no longer needed\nif (status === \"occupied\" || status === \"free\") {\n    const reserved = flow.get(\"reserved\") || {};\n    const stillComing = Object.values(parked).some((x) => x.spot === key && !x.confirmed);\n    if (!stillComing) { delete reserved[key]; flow.set(\"reserved\", reserved); }\n}\nreturn [history];                                     // each row -> save to my activity",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 920,
+        "wires": [
+            [
+                "wa_trk_pg"
+            ]
+        ]
+    },
+    {
+        "id": "wa_trk_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "save to my activity",
+        "query": "-- \"parked P2\" / \"left P2\" rows next to the gate taps, for that user only\nINSERT INTO gate_log (rfid_uid, user_id, result)\nSELECT rfid_uid, id, $r FROM users WHERE id = $uid::int;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 680,
+        "y": 920,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "wa_act_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "my activity",
+        "url": "/api/web/myactivity",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 980,
+        "wires": [
+            [
+                "wa_act_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_act_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 980,
+        "wires": [
+            [
+                "wa_act_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_act_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "my last 15 events",
+        "query": "-- only the signed-in user's own events: gate taps + parked / left\nSELECT ts, result\nFROM gate_log\nWHERE user_id = $me::int AND result <> 'closed'\nORDER BY ts DESC, id DESC\nLIMIT 15;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 680,
+        "y": 980,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_cmt_00004",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Admin: approve users, give them a card",
+        "info": "",
+        "x": 210,
+        "y": 1050,
+        "wires": []
+    },
+    {
+        "id": "wa_adl_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "list users",
+        "url": "/api/web/admin/users",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 1080,
+        "wires": [
+            [
+                "wa_adl_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adl_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "admin?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\nif (s.role !== \"admin\") {\n    msg.statusCode = 403;\n    msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 1080,
+        "wires": [
+            [
+                "wa_adl_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adl_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "all users",
+        "query": "SELECT id, university_id, full_name, role, status, rfid_uid, car_plate, created_at, approved_at\nFROM users\nORDER BY (status = 'pending') DESC, id;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 660,
+        "y": 1080,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adu_in",
+        "type": "http in",
+        "z": "wa_tab_000001",
+        "name": "change a user",
+        "url": "/api/web/admin/user",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 1140,
+        "wires": [
+            [
+                "wa_adu_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adu_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "admin?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\nif (s.role !== \"admin\") {\n    msg.statusCode = 403;\n    msg.payload = { error: \"Admins only\" };\n    return [null, msg];\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 1140,
+        "wires": [
+            [
+                "wa_adu_chk"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adu_chk",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "check change",
+        "func": "// body: { id, status: \"approved\" | \"rejected\" | \"pending\", rfid_uid: \"01:02:03:04\" or \"\" }\nconst b = msg.payload || {};\nconst id = Number(b.id);\nconst status = String(b.status || \"\");\nconst card = String(b.rfid_uid || \"\").trim().toUpperCase();\nconst bad = (t) => { msg.statusCode = 400; msg.payload = { error: t }; return [null, msg]; };\n\nif (!Number.isInteger(id)) return bad(\"No user id.\");\nif (id === msg.user.id) return bad(\"You cannot change your own account.\");\nif (![\"pending\", \"approved\", \"rejected\"].includes(status)) return bad(\"Unknown status.\");\nif (card && !/^([0-9A-F]{2}:){3,9}[0-9A-F]{2}$/.test(card)) return bad(\"Card UID looks like 01:02:03:04\");\n\nmsg.queryParameters = { id: id, status: status, card: card, me: msg.user.id };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 660,
+        "y": 1140,
+        "wires": [
+            [
+                "wa_adu_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adu_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "update user",
+        "query": "UPDATE users\nSET status      = $status::user_status,\n    rfid_uid    = NULLIF($card::varchar, ''),\n    approved_by = CASE WHEN $status::user_status = 'approved' THEN $me::int ELSE approved_by END,\n    approved_at = CASE WHEN $status::user_status = 'approved' THEN NOW() ELSE approved_at END\nWHERE id = $id::int\nRETURNING id;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 860,
+        "y": 1140,
+        "wires": [
+            [
+                "wa_adu_ok"
+            ]
+        ]
+    },
+    {
+        "id": "wa_adu_ok",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "saved?",
+        "func": "if (!(msg.payload || []).length) {\n    msg.statusCode = 404;\n    msg.payload = { error: \"User not found.\" };\n    return msg;\n}\nmsg.payload = { ok: true };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1040,
+        "y": 1140,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_res_00001",
+        "type": "http response",
+        "z": "wa_tab_000001",
+        "name": "send JSON",
+        "statusCode": "",
+        "headers": {},
+        "x": 1180,
+        "y": 300,
+        "wires": []
+    },
+    {
+        "id": "wa_catch_0001",
+        "type": "catch",
+        "z": "wa_tab_000001",
+        "name": "any error",
+        "scope": null,
+        "uncaught": false,
+        "x": 190,
+        "y": 1240,
+        "wires": [
+            [
+                "wa_err_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_err_00001",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "error -> JSON",
+        "func": "// a node failed -> answer the browser instead of leaving it waiting\nconst m = (msg.error && msg.error.message) || \"database error\";\nif (m.includes(\"duplicate key\") && m.includes(\"rfid\")) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"This card already belongs to another user.\" };\n} else {\n    msg.statusCode = 500;\n    msg.payload = { error: m };\n}\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 1240,
+        "wires": [
+            [
+                "wa_res_00001"
+            ]
+        ]
+    }
+]
