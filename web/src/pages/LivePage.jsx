@@ -12,20 +12,13 @@ const GATE_TEXT = {
   closed: ['Gate closed', 'Waiting for the next card.', ''],
   denied: ['Card refused', 'This card has no access.', 'no'],
   full: ['Lot full', 'Access granted but there is no free spot.', 'no'],
+  inside: ['Already inside', 'This card is already in the lot, so the gate stays closed.', 'no'],
 }
-const TAP_TEXT = {
-  opened: (r) => `Gate opened. Spot ${r.spot} is reserved for you for 60 s.`,
-  full: () => 'The lot is full right now. Check the best time below.',
-  denied: () => 'Your card has no access yet. Ask the admin.',
-}
-
 export default function LivePage() {
   const { user } = useAuth()
   const first = user.name.replace(/^dr\.?\s+/i, '').split(' ')[0]
   const mountRef = useRef(null)
   const sceneRef = useRef(null)
-  const [tap, setTap] = useState(null) // result of "drive to the gate"
-  const [busy, setBusy] = useState(false)
   const [myCar, setMyCar] = useState({ inside: false }) // is my car in the lot? (Node-RED keeps track)
   const [leaving, setLeaving] = useState(false)
   const [activityTick, setActivityTick] = useState(0) // +1 whenever something happens to my car
@@ -40,7 +33,6 @@ export default function LivePage() {
   const leaveTimer = useRef(null)
   const startLeaving = useCallback(() => {
     setLeaving(true)
-    setTap(null) // the old "gate opened" message is not true any more
     clearTimeout(leaveTimer.current)
     leaveTimer.current = setTimeout(() => { setLeaving(false); checkMyCar() }, 5000)
   }, [checkMyCar])
@@ -52,7 +44,7 @@ export default function LivePage() {
     if (!scene) return
     // page just opened, or the tab is in the background: no animations, only the result
     const instant = catchingUp || document.hidden
-    if (!retained) setTimeout(checkMyCar, 800)
+    if (!retained) setTimeout(checkMyCar, key === 'gate' ? 1200 : 800)
     // my gate taps, and my spot changing, go into "My activity"
     if (!retained && ((key === 'gate' && mine) || (myCarRef.current.inside && myCarRef.current.spot === key))) {
       setActivityTick((n) => n + 1)
@@ -70,8 +62,8 @@ export default function LivePage() {
     }
     else if (key === 'gate' && !retained) {
       const label = mine
-        ? { opened: `Welcome, ${first}`, full: 'Sorry, the lot is full', denied: 'Your card has no access' }[word]
-        : { opened: 'Access granted', full: 'Lot full', denied: 'Access denied' }[word]
+        ? { opened: `Welcome, ${first}`, full: 'Sorry, the lot is full', denied: 'Your card has no access', inside: 'You are already inside' }[word]
+        : { opened: 'Access granted', full: 'Lot full', denied: 'Access denied', inside: 'Already inside' }[word]
       scene.gateEvent(word, {
         seed: data?.uid, // only picks a colour, never shown
         plate: mine ? user.plate : null,
@@ -114,45 +106,13 @@ export default function LivePage() {
     if (myCar.inside && myCar.confirmed) sceneRef.current?.markMine(myCar.spot, user.plate)
   }, [myCar, user.plate])
 
-  // "Leave the lot": Node-RED reports my spot as free, my car drives out
-  async function leaveLot() {
-    setBusy(true)
-    setTap(null)
-    try {
-      await apiCall('/api/web/gate/leave', {})
-      startLeaving()
-    } catch (e) {
-      setTap({ kind: 'no', text: e.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // "Drive to the gate": Node-RED checks my account and the free spots, then publishes the gate event
-  async function driveToGate() {
-    setBusy(true)
-    setTap(null)
-    try {
-      const r = await apiCall('/api/web/gate/tap', {})
-      setTap({ kind: r.result === 'opened' ? 'ok' : 'no', text: TAP_TEXT[r.result](r) })
-      if (r.result === 'opened') {
-        setMyCar({ inside: true, spot: r.spot, confirmed: false })
-        setTimeout(checkMyCar, 7000) // Node-RED reports me parked after about 6 s
-      }
-    } catch (e) {
-      setTap({ kind: 'no', text: e.message })
-    } finally {
-      setTimeout(() => setBusy(false), 1500)
-    }
-  }
-
-  // where is my car? out -> arriving -> parked -> leaving -> out
+  // where is my car? (status only, from the card reader and the spot sensors)
   const phase = leaving ? 'leaving' : !myCar.inside ? 'out' : myCar.confirmed ? 'parked' : 'arriving'
-  const BUTTON = {
-    out: { label: 'Drive to the gate', action: driveToGate, note: null },
-    arriving: { label: `Parking in ${myCar.spot}…`, action: null, note: `Driving to spot ${myCar.spot}…` },
-    parked: { label: 'Leave the lot', action: leaveLot, note: `Your car is parked in ${myCar.spot}.` },
-    leaving: { label: 'Leaving…', action: null, note: 'Driving out of the lot…' },
+  const STATUS = {
+    out: { label: 'Outside', note: 'Tap your card at the gate to enter.' },
+    arriving: { label: 'Finding a spot…', note: 'You entered with your card. The first spot that turns occupied is yours.' },
+    parked: { label: `Parked in ${myCar.spot}`, note: 'Your spot is free again as soon as you drive away.' },
+    leaving: { label: 'Leaving…', note: 'Your spot is free, your car is driving out.' },
   }[phase]
 
   const free = SPOTS.filter((id) => live.spots[id].status === 'free').length
@@ -190,18 +150,13 @@ export default function LivePage() {
             <span className="mu small">Your car</span>
             <span className="plate">{user.plate || '–'}</span>
           </div>
-          <button className={'primary ' + phase} onClick={BUTTON.action || undefined}
-            disabled={busy || !BUTTON.action || !live.connected}>
-            {busy ? 'Please wait…' : BUTTON.label}
-          </button>
+          <span className={'carstatus ' + phase} role="status">{STATUS.label}</span>
         </div>
-        {tap && (tap.kind === 'no' || phase === 'out')
-          ? <p className={tap.kind === 'ok' ? 'okmsg small' : 'err small'}>{tap.text}</p>
-          : BUTTON.note && <p className={'small ' + (phase === 'parked' ? 'okmsg' : 'mu')}>{BUTTON.note}</p>}
+        <p className="mu small">{STATUS.note}</p>
 
         <div className={'card gate ' + (gate ? gate[2] : '')}>
           <b>{gate ? gate[0] : 'No gate activity yet'}{live.gate?.mine ? ' (you)' : ''}</b>
-          <span>{gate ? gate[1] : 'Tap a card at the reader, or drive your car to the gate.'}</span>
+          <span>{gate ? gate[1] : 'Waiting for a card at the reader.'}</span>
         </div>
 
         <BestTime />

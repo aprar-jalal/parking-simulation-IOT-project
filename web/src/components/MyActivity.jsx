@@ -23,6 +23,7 @@ function describe(row, rows, i) {
   if (kind === 'opened') return { text: 'Entered through the gate', cls: 'ok' }
   if (kind === 'denied_card') return { text: 'Card refused at the gate', cls: 'no' }
   if (kind === 'denied_full') return { text: 'Lot full, could not enter', cls: 'no' }
+  if (kind === 'denied_inside') return { text: 'Refused: your car is already inside', cls: 'no' }
   if (kind === 'parked') return { text: `Parked in ${spot}`, cls: '' }
   if (kind === 'left') {
     // the matching "parked" row is the next older one for the same spot

@@ -27,6 +27,10 @@ const int MQTT_PORT = 1883;
 const char *TOPIC_BASE = "najah/parking/A";
 const char *DEVICE_TOPIC = "najah/parking/A/device";
 const char *GATE_TOPIC = "najah/parking/A/gate";
+// the gate asks the server (Node-RED + database) before opening: who is this card, is that person already inside?
+const char *REQUEST_TOPIC = "najah/parking/A/gate/request";
+const char *DECISION_TOPIC = "najah/parking/A/gate/decision";
+const unsigned long DECISION_TIMEOUT_MS = 3000; // no answer in 3 s -> decide locally
 
 WiFiClient wifiClient;
 PubSubClient mqttClient(wifiClient);
@@ -40,7 +44,7 @@ PubSubClient mqttClient(wifiClient);
 
 MFRC522 rfid(RFID_SS, RFID_RST);
 
-// Only the Blue card is allowed
+// Fallback list, only used when the server does not answer (Node-RED off)
 const int NUM_ALLOWED = 1;
 const char *ALLOWED_CARDS[NUM_ALLOWED] = {"01:02:03:04"};
 
@@ -53,6 +57,9 @@ const unsigned long GATE_OPEN_TIME_MS = 3000; // stay open 3 seconds
 Servo gateServo;
 bool gateIsOpen = false;
 unsigned long gateOpenedAt = 0;
+
+String waitingUid = "";     // card we asked the server about
+unsigned long askedAt = 0;
 
 // ---------- Parking spots ----------
 const int NUM_SPOTS = 2;
@@ -99,6 +106,7 @@ void connectMQTT()
     {
       Serial.println("MQTT connected!");
       mqttClient.publish(DEVICE_TOPIC, "online", true);
+      mqttClient.subscribe(DECISION_TOPIC); // answers from the server about cards
       for (int i = 0; i < NUM_SPOTS; i++)
       {
         publishedStatus[i] = ""; // resend all spots after reconnect
@@ -270,31 +278,99 @@ void closeGate()
   publishGate("closed");
 }
 
-void handleCard(String uid)
+// Old rules: allowed list + free spot. Only used when the server does not answer.
+void decideLocally(String uid)
 {
-  Serial.print("Card UID: ");
-  Serial.println(uid);
-
+  Serial.println("No answer from the server - local decision");
   if (!isAllowed(uid))
   {
     Serial.println("Access denied - gate stays closed");
     publishGate("denied", uid);
     return;
   }
-
-  int freeSpots = countFreeSpots();
-  if (freeSpots > 0)
-  {
-    Serial.print("Access granted - ");
-    Serial.print(freeSpots);
-    Serial.println(" free spot(s)");
+  if (countFreeSpots() > 0)
     openGate(uid);
-  }
   else
   {
     Serial.println("Parking is FULL - gate stays closed");
     publishGate("full", uid);
   }
+}
+
+// The server's answer: open / inside / full / denied
+void applyDecision(String uid, String result)
+{
+  Serial.print("Server decision: ");
+  Serial.println(result);
+  if (result == "open")
+  {
+    if (countFreeSpots() > 0)
+      openGate(uid);
+    else
+      publishGate("full", uid); // a spot was taken meanwhile
+  }
+  else if (result == "inside")
+  {
+    Serial.println("This card is already inside - gate stays closed");
+    publishGate("inside", uid);
+  }
+  else if (result == "full")
+  {
+    Serial.println("Parking is FULL - gate stays closed");
+    publishGate("full", uid);
+  }
+  else
+  {
+    Serial.println("Access denied - gate stays closed");
+    publishGate("denied", uid);
+  }
+}
+
+void handleCard(String uid)
+{
+  Serial.print("Card UID: ");
+  Serial.println(uid);
+
+  if (waitingUid != "")
+  {
+    Serial.println("Still waiting for the server - tap ignored");
+    return;
+  }
+  if (!mqttClient.connected())
+  {
+    decideLocally(uid);
+    return;
+  }
+  // ask the server: {"uid":"01:02:03:04","free":1}
+  String json = "{\"uid\":\"" + uid + "\",\"free\":" + String(countFreeSpots()) + "}";
+  mqttClient.publish(REQUEST_TOPIC, json.c_str());
+  waitingUid = uid;
+  askedAt = millis();
+  Serial.print("Asked the server: ");
+  Serial.println(json);
+}
+
+// Every MQTT message the ESP32 subscribed to arrives here
+void onMqttMessage(char *topic, byte *payload, unsigned int length)
+{
+  if (String(topic) != DECISION_TOPIC || waitingUid == "")
+    return;
+  String msg = "";
+  for (unsigned int i = 0; i < length; i++)
+    msg += (char)payload[i];
+
+  // {"uid":"01:02:03:04","result":"inside"}  -> only the answer for OUR card
+  if (msg.indexOf("\"uid\":\"" + waitingUid + "\"") < 0)
+    return;
+  int r = msg.indexOf("\"result\":\"");
+  if (r < 0)
+    return;
+  int start = r + 10;
+  String result = msg.substring(start, msg.indexOf('"', start));
+
+  String uid = waitingUid;
+  waitingUid = "";
+  applyDecision(uid, result);
 }
 
 // ================= ThingSpeak (backup) =================
@@ -358,6 +434,7 @@ void setup()
 
   connectWiFi();
   mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+  mqttClient.setCallback(onMqttMessage);
   connectMQTT();
   publishGate("closed");
 }
@@ -386,6 +463,14 @@ void loop()
   if (uid != "")
   {
     handleCard(uid);
+  }
+
+  // 2b) The server did not answer in time -> decide with the local list
+  if (waitingUid != "" && millis() - askedAt >= DECISION_TIMEOUT_MS)
+  {
+    String uid = waitingUid;
+    waitingUid = "";
+    decideLocally(uid);
   }
 
   // 3) Close the gate 3 s after it opened

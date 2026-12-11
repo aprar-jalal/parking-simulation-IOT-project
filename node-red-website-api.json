@@ -567,171 +567,6 @@
         ]
     },
     {
-        "id": "wa_cmt_00005",
-        "type": "comment",
-        "z": "wa_tab_000001",
-        "name": "Website 'Drive to the gate': Node-RED decides with the database and publishes the gate event like the ESP32",
-        "info": "",
-        "x": 400,
-        "y": 690,
-        "wires": []
-    },
-    {
-        "id": "wa_tap_in",
-        "type": "http in",
-        "z": "wa_tab_000001",
-        "name": "tap my card",
-        "url": "/api/web/gate/tap",
-        "method": "post",
-        "upload": false,
-        "swaggerDoc": "",
-        "x": 200,
-        "y": 720,
-        "wires": [
-            [
-                "wa_tap_au"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_au",
-        "type": "function",
-        "z": "wa_tab_000001",
-        "name": "signed in?",
-        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
-        "outputs": 2,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 460,
-        "y": 720,
-        "wires": [
-            [
-                "wa_tap_pg"
-            ],
-            [
-                "wa_res_00001"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_pg",
-        "type": "postgresql",
-        "z": "wa_tab_000001",
-        "name": "my account + free spots",
-        "query": "SELECT u.status, u.rfid_uid AS card, u.car_plate AS plate,\n       -- spots whose newest sensor reading is \"free\"\n       ARRAY(SELECT spot FROM (SELECT DISTINCT ON (spot_id) spot_id AS spot, status\n                               FROM parking_events ORDER BY spot_id, ts DESC) s\n             WHERE s.status = 'free' ORDER BY spot) AS free_spots\nFROM users u\nWHERE u.id = $me::int;",
-        "postgreSQLConfig": "d99e3a2bee563ef5",
-        "split": false,
-        "rowsPerMsg": 1,
-        "outputs": 1,
-        "x": 690,
-        "y": 720,
-        "wires": [
-            [
-                "wa_tap_fn"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_fn",
-        "type": "function",
-        "z": "wa_tab_000001",
-        "name": "gate decision",
-        "func": "const u = (msg.payload || [])[0];\nconst now = Date.now();\n\n// is my car already in the lot? (set below when the gate opens, cleared when my spot becomes free)\nconst parked = flow.get(\"parked\") || {};\nfor (const k in parked) if (!parked[k].confirmed && parked[k].until < now) delete parked[k];   // never parked\nif (parked[msg.user.id]) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is already in the lot (\" + parked[msg.user.id].spot + \").\" };\n    return [null, null, msg];\n}\n\n// one tap per user every 8 seconds\nconst last = flow.get(\"lastTap\") || {};\nif (last[msg.user.id] && now - last[msg.user.id] < 8000) {\n    msg.statusCode = 429;\n    msg.payload = { error: \"Wait a few seconds before tapping again.\" };\n    return [null, null, msg];\n}\nlast[msg.user.id] = now;\nflow.set(\"lastTap\", last);\n\n// a spot given to another web tap in the last 60 s is reserved\nconst reserved = flow.get(\"reserved\") || {};\nfor (const k in reserved) if (reserved[k] < now) delete reserved[k];\nconst free = ((u && u.free_spots) || []).filter((s) => !reserved[s]);\n\nlet result, spot = null;\nif (!u || u.status !== \"approved\" || !u.card) result = \"denied\";\nelse if (!free.length) result = \"full\";\nelse {\n    result = \"opened\";\n    spot = free[0];\n    reserved[spot] = now + 60000;\n    // my car is inside now; the sensor of that spot has 60 s to confirm it\n    parked[msg.user.id] = { spot: spot, confirmed: false, until: now + 60000 };\n}\nflow.set(\"reserved\", reserved);\nflow.set(\"parked\", parked);\n\n// same JSON as the ESP32 publishes, so the database flow and the website handle it the same way\nconst event = { result: result, uid: u ? u.card : null, spot: spot, source: \"web\" };\nconst gateMsg = { topic: \"najah/parking/A/gate\", payload: JSON.stringify(event) };\nconst closeMsg = result === \"opened\" ? { topic: \"najah/parking/A/gate\", payload: JSON.stringify({ result: \"closed\" }) } : null;\n\n// the website car is simulated: after 6 s (time to drive in) its spot reports \"occupied\",\n// like the ESP32 sensor would, so the database, the analytics and every browser see it\nconst parkMsg = spot ? { topic: \"najah/parking/A/\" + spot, retain: true,\n                         payload: JSON.stringify({ status: \"occupied\", distance: 35, source: \"web\" }) } : null;\n\nmsg.payload = { result: result, spot: spot };\n// 1 -> MQTT now, 2 -> MQTT after 3 s (gate closes), 3 -> answer the browser, 4 -> MQTT after 6 s (parked)\nreturn [gateMsg, closeMsg, msg, parkMsg];",
-        "outputs": 4,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 900,
-        "y": 720,
-        "wires": [
-            [
-                "wa_tap_mq"
-            ],
-            [
-                "wa_tap_dl"
-            ],
-            [
-                "wa_res_00001"
-            ],
-            [
-                "wa_tap_dl6"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_dl6",
-        "type": "delay",
-        "z": "wa_tab_000001",
-        "name": "parked after 6 s",
-        "pauseType": "delay",
-        "timeout": "6",
-        "timeoutUnits": "seconds",
-        "rate": "1",
-        "nbRateUnits": "1",
-        "rateUnits": "second",
-        "randomFirst": "1",
-        "randomLast": "5",
-        "randomUnits": "seconds",
-        "drop": false,
-        "allowrate": false,
-        "outputs": 1,
-        "x": 1110,
-        "y": 800,
-        "wires": [
-            [
-                "wa_tap_mq"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_dl",
-        "type": "delay",
-        "z": "wa_tab_000001",
-        "name": "close after 3 s",
-        "pauseType": "delay",
-        "timeout": "3",
-        "timeoutUnits": "seconds",
-        "rate": "1",
-        "nbRateUnits": "1",
-        "rateUnits": "second",
-        "randomFirst": "1",
-        "randomLast": "5",
-        "randomUnits": "seconds",
-        "drop": false,
-        "allowrate": false,
-        "outputs": 1,
-        "x": 1110,
-        "y": 760,
-        "wires": [
-            [
-                "wa_tap_mq"
-            ]
-        ]
-    },
-    {
-        "id": "wa_tap_mq",
-        "type": "mqtt out",
-        "z": "wa_tab_000001",
-        "name": "publish (gate / spot)",
-        "topic": "",
-        "qos": "0",
-        "retain": "",
-        "respTopic": "",
-        "contentType": "",
-        "userProps": "",
-        "correl": "",
-        "expiry": "",
-        "broker": "783f59c5e7d0fe50",
-        "x": 1300,
-        "y": 720,
-        "wires": []
-    },
-    {
         "id": "wa_my_in",
         "type": "http in",
         "z": "wa_tab_000001",
@@ -741,7 +576,7 @@
         "upload": false,
         "swaggerDoc": "",
         "x": 210,
-        "y": 800,
+        "y": 720,
         "wires": [
             [
                 "wa_my_fn"
@@ -753,7 +588,7 @@
         "type": "function",
         "z": "wa_tab_000001",
         "name": "my car",
-        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return msg;\n}\nconst parked = flow.get(\"parked\") || {};\nconst p = parked[s.id];\nif (p && !p.confirmed && p.until < Date.now()) {     // the sensor never confirmed it -> not inside\n    delete parked[s.id];\n    flow.set(\"parked\", parked);\n}\nconst me = parked[s.id];\nmsg.payload = me ? { inside: true, spot: me.spot, confirmed: me.confirmed } : { inside: false };\nreturn msg;",
+        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return msg;\n}\nconst parked = flow.get(\"parked\") || {};\nconst p = parked[s.id];\nif (p && !p.confirmed && p.until < Date.now()) {     // entered but never parked within 2 min -> not inside\n    delete parked[s.id];\n    flow.set(\"parked\", parked);\n}\nconst me = parked[s.id];\nmsg.payload = me ? { inside: true, spot: me.spot, confirmed: me.confirmed } : { inside: false };   // spot = null: entered, finding a spot\nreturn msg;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -761,71 +596,8 @@
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 800,
+        "y": 720,
         "wires": [
-            [
-                "wa_res_00001"
-            ]
-        ]
-    },
-    {
-        "id": "wa_lv_in",
-        "type": "http in",
-        "z": "wa_tab_000001",
-        "name": "leave the lot",
-        "url": "/api/web/gate/leave",
-        "method": "post",
-        "upload": false,
-        "swaggerDoc": "",
-        "x": 200,
-        "y": 860,
-        "wires": [
-            [
-                "wa_lv_au"
-            ]
-        ]
-    },
-    {
-        "id": "wa_lv_au",
-        "type": "function",
-        "z": "wa_tab_000001",
-        "name": "signed in?",
-        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
-        "outputs": 2,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 460,
-        "y": 860,
-        "wires": [
-            [
-                "wa_lv_fn"
-            ],
-            [
-                "wa_res_00001"
-            ]
-        ]
-    },
-    {
-        "id": "wa_lv_fn",
-        "type": "function",
-        "z": "wa_tab_000001",
-        "name": "drive out",
-        "func": "const parked = flow.get(\"parked\") || {};\nconst me = parked[msg.user.id];\nif (!me) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is not in the lot.\" };\n    return [null, msg];\n}\nif (!me.confirmed) {\n    msg.statusCode = 409;\n    msg.payload = { error: \"Your car is still parking. Try again in a moment.\" };\n    return [null, msg];\n}\n// the car drives away: its spot reports \"free\" (retained, like the ESP32),\n// and \"track parked cars\" below removes me from the list\nconst freeMsg = { topic: \"najah/parking/A/\" + me.spot, retain: true,\n                  payload: JSON.stringify({ status: \"free\", distance: 250, source: \"web\" }) };\nmsg.payload = { ok: true, spot: me.spot };\nreturn [freeMsg, msg];",
-        "outputs": 2,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 680,
-        "y": 860,
-        "wires": [
-            [
-                "wa_tap_mq"
-            ],
             [
                 "wa_res_00001"
             ]
@@ -835,7 +607,7 @@
         "id": "wa_trk_mq",
         "type": "mqtt in",
         "z": "wa_tab_000001",
-        "name": "spot sensors",
+        "name": "gate + spot sensors",
         "topic": "najah/parking/A/+",
         "qos": "0",
         "datatype": "auto-detect",
@@ -845,7 +617,7 @@
         "rh": 0,
         "inputs": 0,
         "x": 210,
-        "y": 920,
+        "y": 780,
         "wires": [
             [
                 "wa_trk_fn"
@@ -857,19 +629,58 @@
         "type": "function",
         "z": "wa_tab_000001",
         "name": "track parked cars",
-        "func": "// keeps flow \"parked\" (user -> spot) in step with the real sensors\nconst key = msg.topic.split(\"/\").pop();\nif (!/^P\\d+$/.test(key)) return null;                  // only P1, P2 ...\nlet p = msg.payload;\nif (typeof p === \"string\" && p.trim().startsWith(\"{\")) { try { p = JSON.parse(p); } catch (e) { } }\nconst status = typeof p === \"object\" && p ? p.status : String(p);\n\nconst parked = flow.get(\"parked\") || {};\nconst history = [];                                   // rows for that user's \"My activity\"\nfor (const id in parked) {\n    if (parked[id].spot !== key) continue;\n    if (status === \"occupied\" && !parked[id].confirmed) {          // the sensor sees my car\n        parked[id].confirmed = true;\n        history.push({ queryParameters: { uid: Number(id), r: \"parked \" + key } });\n    } else if (status === \"free\" && parked[id].confirmed) {        // my car drove away\n        delete parked[id];\n        history.push({ queryParameters: { uid: Number(id), r: \"left \" + key } });\n    }\n}\nflow.set(\"parked\", parked);\n\n// the sensor now knows the real state of this spot, so a web reservation is no longer needed\nif (status === \"occupied\" || status === \"free\") {\n    const reserved = flow.get(\"reserved\") || {};\n    const stillComing = Object.values(parked).some((x) => x.spot === key && !x.confirmed);\n    if (!stillComing) { delete reserved[key]; flow.set(\"reserved\", reserved); }\n}\nreturn [history];                                     // each row -> save to my activity",
-        "outputs": 1,
+        "func": "// follows each person: card at the gate -> which spot they parked in -> when they left\nconst key = msg.topic.split(\"/\").pop();\nlet p = msg.payload;\nif (typeof p === \"string\" && p.trim().startsWith(\"{\")) { try { p = JSON.parse(p); } catch (e) { } }\nconst now = Date.now();\nconst parked = flow.get(\"parked\") || {};\n\n// ---- 1) a REAL card opened the gate (ESP32 reader): find out who it is (output 2)\nif (key === \"gate\") {\n    const g = typeof p === \"object\" && p ? p : {};\n    if (g.result === \"opened\" && g.uid) {\n        return [null, { queryParameters: { uid: g.uid } }];\n    }\n    return null;\n}\nif (!/^P\\d+$/.test(key)) return null;                  // only P1, P2 ...\nconst status = typeof p === \"object\" && p ? p.status : String(p);\n\n// ---- 2) a spot changed\n// entered by card but never parked within 2 minutes -> forget\nfor (const id in parked) if (!parked[id].confirmed && parked[id].until < now) delete parked[id];\n\nconst history = [];                                   // rows for that user's \"My activity\"\nfor (const id in parked) {\n    if (parked[id].spot !== key) continue;\n    if (status === \"free\" && parked[id].confirmed) {               // the car drove away\n        node.status({ fill: \"grey\", shape: \"ring\", text: parked[id].name + \" left \" + key });\n        delete parked[id];\n        history.push({ queryParameters: { uid: Number(id), r: \"left \" + key } });\n    }\n}\n// a real card entered without a known spot: the first such person gets the next spot that turns occupied\nif (status === \"occupied\" && !Object.values(parked).some((x) => x.spot === key)) {\n    const waiting = Object.entries(parked).filter(([, x]) => !x.spot).sort((a, b) => a[1].since - b[1].since)[0];\n    if (waiting) {\n        const [id, x] = waiting;\n        x.spot = key;\n        x.confirmed = true;\n        history.push({ queryParameters: { uid: Number(id), r: \"parked \" + key } });\n        node.status({ fill: \"green\", shape: \"dot\", text: x.name + \" parked in \" + key });\n    }\n}\nflow.set(\"parked\", parked);\nreturn [history, null];                               // 1 -> save to my activity",
+        "outputs": 2,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 920,
+        "y": 780,
         "wires": [
             [
                 "wa_trk_pg"
+            ],
+            [
+                "wa_card_pg"
             ]
+        ]
+    },
+    {
+        "id": "wa_card_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "who has this card?",
+        "query": "SELECT id, full_name\nFROM users\nWHERE rfid_uid = $uid::varchar AND status = 'approved';",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 680,
+        "y": 830,
+        "wires": [
+            [
+                "wa_card_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_card_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "entered, finding a spot",
+        "func": "const u = (msg.payload || [])[0];\nif (!u) {                                             // a card that belongs to nobody\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"unknown card \" + msg.queryParameters.uid });\n    return null;\n}\nconst parked = flow.get(\"parked\") || {};\nif (!parked[u.id]) {\n    // inside now; the next spot that turns occupied (within 2 min) is this person's\n    parked[u.id] = { spot: null, confirmed: false, since: Date.now(), until: Date.now() + 120000, name: u.full_name };\n    flow.set(\"parked\", parked);\n}\nnode.status({ fill: \"blue\", shape: \"dot\", text: u.full_name + \" (id \" + u.id + \") entered, finding a spot\" });\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 900,
+        "y": 830,
+        "wires": [
+            []
         ]
     },
     {
@@ -883,7 +694,172 @@
         "rowsPerMsg": 1,
         "outputs": 1,
         "x": 680,
-        "y": 920,
+        "y": 780,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "wa_cmt_00006",
+        "type": "comment",
+        "z": "wa_tab_000001",
+        "name": "Gate controller: the ESP32 asks before opening (anti-passback: one card cannot enter twice)",
+        "info": "",
+        "x": 380,
+        "y": 850,
+        "wires": []
+    },
+    {
+        "id": "wa_req_mq",
+        "type": "mqtt in",
+        "z": "wa_tab_000001",
+        "name": "gate/request",
+        "topic": "najah/parking/A/gate/request",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "783f59c5e7d0fe50",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 190,
+        "y": 880,
+        "wires": [
+            [
+                "wa_req_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_req_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "read request",
+        "func": "// from the ESP32: {\"uid\":\"01:02:03:04\",\"free\":1}\nlet p = msg.payload;\nif (typeof p === \"string\") { try { p = JSON.parse(p); } catch (e) { return null; } }\nif (!p || !p.uid) return null;\nmsg.request = { uid: String(p.uid).toUpperCase(), free: Number(p.free) || 0 };\nmsg.queryParameters = { uid: msg.request.uid };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 880,
+        "wires": [
+            [
+                "wa_req_pg"
+            ]
+        ]
+    },
+    {
+        "id": "wa_req_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "who has this card?",
+        "query": "SELECT id, full_name, status\nFROM users\nWHERE rfid_uid = $uid::varchar;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 580,
+        "y": 880,
+        "wires": [
+            [
+                "wa_dec_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_dec_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "gate decision",
+        "func": "const r = msg.request;\nconst u = (msg.payload || [])[0];\nconst now = Date.now();\nconst parked = flow.get(\"parked\") || {};\nfor (const k in parked) if (!parked[k].confirmed && parked[k].until < now) delete parked[k];\n\nlet result;\nif (!u || u.status !== \"approved\") result = \"denied\";     // unknown or not approved card\nelse if (parked[u.id]) result = \"inside\";                  // anti-passback: this person is already in the lot\nelse if (r.free <= 0) result = \"full\";\nelse {\n    result = \"open\";\n    // inside from now on: a second tap with the same card is refused\n    parked[u.id] = { spot: null, confirmed: false, since: now, until: now + 120000, name: u.full_name };\n}\nflow.set(\"parked\", parked);\n\nconst who = u ? u.full_name + \" (id \" + u.id + \")\" : \"unknown card \" + r.uid;\nconst colour = { open: \"green\", inside: \"yellow\", full: \"yellow\", denied: \"red\" }[result];\nnode.status({ fill: colour, shape: \"dot\", text: who + \": \" + result });\n\nconst answer = { topic: \"najah/parking/A/gate/decision\", payload: JSON.stringify({ uid: r.uid, result: result }) };\n// \"already inside\" goes into that person's activity (the other results are saved by the Smart Parking flow)\nconst log = result === \"inside\" ? { queryParameters: { uid: u.id, r: \"denied_inside\" } } : null;\nreturn [answer, log];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 880,
+        "wires": [
+            [
+                "wa_dec_mq"
+            ],
+            [
+                "wa_trk_pg"
+            ]
+        ]
+    },
+    {
+        "id": "wa_dec_mq",
+        "type": "mqtt out",
+        "z": "wa_tab_000001",
+        "name": "gate/decision",
+        "topic": "",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "783f59c5e7d0fe50",
+        "x": 1010,
+        "y": 880,
+        "wires": []
+    },
+    {
+        "id": "wa_rst_in",
+        "type": "inject",
+        "z": "wa_tab_000001",
+        "name": "on deploy",
+        "props": [],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "2",
+        "topic": "",
+        "x": 180,
+        "y": 940,
+        "wires": [
+            [
+                "wa_rst_pg"
+            ]
+        ]
+    },
+    {
+        "id": "wa_rst_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "who is still parked?",
+        "query": "-- after a restart: people whose last event is \"parked Px\" and that spot is still occupied\nWITH last AS (SELECT DISTINCT ON (g.user_id) g.user_id, g.result\n              FROM gate_log g\n              WHERE g.user_id IS NOT NULL\n                AND (g.result = 'opened' OR g.result LIKE 'parked %' OR g.result LIKE 'left %')\n              ORDER BY g.user_id, g.ts DESC, g.id DESC),\nspots AS (SELECT DISTINCT ON (spot_id) spot_id, status FROM parking_events ORDER BY spot_id, ts DESC)\nSELECT l.user_id AS id, u.full_name, split_part(l.result, ' ', 2) AS spot\nFROM last l\nJOIN users u ON u.id = l.user_id\nJOIN spots s ON s.spot_id = split_part(l.result, ' ', 2)\nWHERE l.result LIKE 'parked %' AND s.status = 'occupied';",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 400,
+        "y": 940,
+        "wires": [
+            [
+                "wa_rst_fn"
+            ]
+        ]
+    },
+    {
+        "id": "wa_rst_fn",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "restore",
+        "func": "const parked = flow.get(\"parked\") || {};\nfor (const r of msg.payload || []) {\n    if (!parked[r.id]) parked[r.id] = { spot: r.spot, confirmed: true, since: Date.now(), name: r.full_name };\n}\nflow.set(\"parked\", parked);\nnode.status({ fill: \"blue\", shape: \"dot\", text: Object.keys(parked).length + \" car(s) inside\" });\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 600,
+        "y": 940,
         "wires": [
             []
         ]
@@ -898,7 +874,7 @@
         "upload": false,
         "swaggerDoc": "",
         "x": 200,
-        "y": 980,
+        "y": 1000,
         "wires": [
             [
                 "wa_act_au"
@@ -918,7 +894,7 @@
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 980,
+        "y": 1000,
         "wires": [
             [
                 "wa_act_pg"
@@ -939,7 +915,7 @@
         "rowsPerMsg": 1,
         "outputs": 1,
         "x": 680,
-        "y": 980,
+        "y": 1000,
         "wires": [
             [
                 "wa_res_00001"
@@ -953,7 +929,7 @@
         "name": "Admin: approve users, give them a card",
         "info": "",
         "x": 210,
-        "y": 1050,
+        "y": 1070,
         "wires": []
     },
     {
@@ -966,7 +942,7 @@
         "upload": false,
         "swaggerDoc": "",
         "x": 200,
-        "y": 1080,
+        "y": 1100,
         "wires": [
             [
                 "wa_adl_au"
@@ -986,7 +962,7 @@
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 1080,
+        "y": 1100,
         "wires": [
             [
                 "wa_adl_pg"
@@ -1007,7 +983,7 @@
         "rowsPerMsg": 1,
         "outputs": 1,
         "x": 660,
-        "y": 1080,
+        "y": 1100,
         "wires": [
             [
                 "wa_res_00001"
@@ -1024,7 +1000,7 @@
         "upload": false,
         "swaggerDoc": "",
         "x": 210,
-        "y": 1140,
+        "y": 1160,
         "wires": [
             [
                 "wa_adu_au"
@@ -1044,7 +1020,7 @@
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 1140,
+        "y": 1160,
         "wires": [
             [
                 "wa_adu_chk"
@@ -1067,7 +1043,7 @@
         "finalize": "",
         "libs": [],
         "x": 660,
-        "y": 1140,
+        "y": 1160,
         "wires": [
             [
                 "wa_adu_pg"
@@ -1088,7 +1064,7 @@
         "rowsPerMsg": 1,
         "outputs": 1,
         "x": 860,
-        "y": 1140,
+        "y": 1160,
         "wires": [
             [
                 "wa_adu_ok"
@@ -1108,7 +1084,7 @@
         "finalize": "",
         "libs": [],
         "x": 1040,
-        "y": 1140,
+        "y": 1160,
         "wires": [
             [
                 "wa_res_00001"
@@ -1134,7 +1110,7 @@
         "scope": null,
         "uncaught": false,
         "x": 190,
-        "y": 1240,
+        "y": 1260,
         "wires": [
             [
                 "wa_err_00001"
@@ -1154,7 +1130,7 @@
         "finalize": "",
         "libs": [],
         "x": 460,
-        "y": 1240,
+        "y": 1260,
         "wires": [
             [
                 "wa_res_00001"

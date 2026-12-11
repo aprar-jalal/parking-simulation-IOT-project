@@ -12,7 +12,7 @@ function describe(key, word, data, mine) {
   }
   if (key === 'gate') {
     // card numbers are never shown, only what happened (and "you" for your own card)
-    const names = { opened: 'Gate opened', closed: 'Gate closed', denied: 'Card refused', full: 'Lot full, gate stays closed' }
+    const names = { opened: 'Gate opened', closed: 'Gate closed', denied: 'Card refused', full: 'Lot full, gate stays closed', inside: 'Card refused: already inside' }
     const you = mine ? ' (you)' : ''
     return { text: (names[word] || `Gate ${word}`) + you, kind: word === 'opened' ? 'ok' : word === 'closed' ? '' : 'no' }
   }

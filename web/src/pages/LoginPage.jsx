@@ -57,7 +57,7 @@ export default function LoginPage() {
 
         {msg && <p className={msg.kind === 'err' ? 'err' : 'okmsg'}>{msg.text}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
-        {mode === 'register' && <p className="mu small">You get a mock parking card and car plate for the simulation.</p>}
+        {mode === 'register' && <p className="mu small">You get a mock parking card and car plate. The admin can link your real card.</p>}
       </form>
     </div>
   )
