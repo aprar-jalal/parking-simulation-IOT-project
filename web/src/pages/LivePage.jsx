@@ -24,6 +24,7 @@ export default function LivePage() {
   const [activityTick, setActivityTick] = useState(0) // +1 whenever something happens to my car
   const myCarRef = useRef(myCar)
   useEffect(() => { myCarRef.current = myCar }, [myCar])
+  const myPlate = useCallback(() => myCarRef.current.plate || user.plate, [user.plate])
 
   const checkMyCar = useCallback(() => {
     apiCall('/api/web/mycar').then(setMyCar).catch(() => {})
@@ -55,8 +56,8 @@ export default function LivePage() {
       if (!retained && word === 'free' && myCarRef.current.inside && myCarRef.current.spot === key) {
         startLeaving()
         if (gone) {
-          scene.addPlate(gone, user.plate)
-          scene.showTag(gone, `Goodbye, ${first}`, 'ok')
+          scene.addPlate(gone, myPlate())
+          scene.showTag(gone, `Leaving · goodbye, ${first}`, 'leave', 5000) // stays while the car drives out
         }
       }
     }
@@ -65,17 +66,18 @@ export default function LivePage() {
         ? { opened: `Welcome, ${first}`, full: 'Sorry, the lot is full', denied: 'Your card has no access', inside: 'You are already inside' }[word]
         : { opened: 'Access granted', full: 'Lot full', denied: 'Access denied', inside: 'Already inside' }[word]
       scene.gateEvent(word, {
-        seed: data?.uid, // only picks a colour, never shown
-        plate: mine ? user.plate : null,
+        seed: mine ? myPlate() : data?.uid, // only picks a colour (my car: always my colour), never shown
+        plate: mine ? myPlate() : null,
         spot: data?.spot,
         instant,
         text: label,
         kind: word === 'opened' ? 'ok' : 'no',
       })
     }
-  }, [first, user.plate, checkMyCar, startLeaving])
+  }, [first, myPlate, checkMyCar, startLeaving])
 
-  const live = useParkingLive(onEvent, user.card)
+  // my card as the database has it now (Node-RED /mycar), so a card the admin linked later is recognised too
+  const live = useParkingLive(onEvent, myCar.card || user.card)
   const liveRef = useRef(live)
   useEffect(() => { liveRef.current = live }, [live])
 
@@ -103,7 +105,9 @@ export default function LivePage() {
     return () => clearInterval(t)
   }, [checkMyCar])
   useEffect(() => {
-    if (myCar.inside && myCar.confirmed) sceneRef.current?.markMine(myCar.spot, user.plate)
+    const plate = myCar.plate || user.plate
+    sceneRef.current?.markMine(myCar.inside && myCar.confirmed ? myCar.spot : null, plate)
+    if (myCar.inside && !myCar.confirmed) sceneRef.current?.showWaiting(plate)
   }, [myCar, user.plate])
 
   // where is my car? (status only, from the card reader and the spot sensors)
@@ -148,7 +152,7 @@ export default function LivePage() {
         <div className="mycar">
           <div>
             <span className="mu small">Your car</span>
-            <span className="plate">{user.plate || '–'}</span>
+            <span className="plate">{myCar.plate || user.plate || '–'}</span>
           </div>
           <span className={'carstatus ' + phase} role="status">{STATUS.label}</span>
         </div>

@@ -579,6 +579,47 @@
         "y": 720,
         "wires": [
             [
+                "wa_my_au"
+            ]
+        ]
+    },
+    {
+        "id": "wa_my_au",
+        "type": "function",
+        "z": "wa_tab_000001",
+        "name": "signed in?",
+        "func": "// who is asking? the browser sends the session cookie \"sid\" with every request\nconst sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return [null, msg];                       // output 2 -> answer straight away\n}\n\n// ?days=0 (today), 7 or 30\nlet days = Number(msg.req.query.days);\nif (![0, 7, 30].includes(days)) days = 7;\n\nmsg.user = s;\n// $days, $me and $admin can be used in the SQL\nmsg.queryParameters = { days: days, me: s.id, admin: s.role === \"admin\" };\nreturn [msg, null];                           // output 1 -> database",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 430,
+        "y": 720,
+        "wires": [
+            [
+                "wa_my_pg"
+            ],
+            [
+                "wa_res_00001"
+            ]
+        ]
+    },
+    {
+        "id": "wa_my_pg",
+        "type": "postgresql",
+        "z": "wa_tab_000001",
+        "name": "my card now",
+        "query": "-- read the card from the database (the admin may have changed it after I signed in)\nSELECT rfid_uid AS card, car_plate AS plate FROM users WHERE id = $me::int;",
+        "postgreSQLConfig": "d99e3a2bee563ef5",
+        "split": false,
+        "rowsPerMsg": 1,
+        "outputs": 1,
+        "x": 620,
+        "y": 720,
+        "wires": [
+            [
                 "wa_my_fn"
             ]
         ]
@@ -588,14 +629,14 @@
         "type": "function",
         "z": "wa_tab_000001",
         "name": "my car",
-        "func": "const sid = (msg.req.cookies || {}).sid;\nconst s = sid ? (global.get(\"webSessions\") || {})[sid] : null;\nif (!s || s.exp < Date.now()) {\n    msg.statusCode = 401;\n    msg.payload = { error: \"Please sign in\" };\n    return msg;\n}\nconst parked = flow.get(\"parked\") || {};\nconst p = parked[s.id];\nif (p && !p.confirmed && p.until < Date.now()) {     // entered but never parked within 2 min -> not inside\n    delete parked[s.id];\n    flow.set(\"parked\", parked);\n}\nconst me = parked[s.id];\nmsg.payload = me ? { inside: true, spot: me.spot, confirmed: me.confirmed } : { inside: false };   // spot = null: entered, finding a spot\nreturn msg;",
+        "func": "const me = (msg.payload || [])[0] || {};\nconst parked = flow.get(\"parked\") || {};\nconst p = parked[msg.user.id];\nif (p && !p.confirmed && p.until < Date.now()) {     // entered but never parked within 2 min -> not inside\n    delete parked[msg.user.id];\n    flow.set(\"parked\", parked);\n}\nconst x = parked[msg.user.id];\n// spot = null: entered, finding a spot. card is only used by the page to recognise my car (never shown)\nmsg.payload = Object.assign({ card: me.card || null, plate: me.plate || null },\n                            x ? { inside: true, spot: x.spot, confirmed: x.confirmed } : { inside: false });\nreturn msg;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 460,
+        "x": 800,
         "y": 720,
         "wires": [
             [

@@ -47,6 +47,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
   border-radius: 6px; padding: 3px 9px; font-weight: 600; pointer-events: none; white-space: nowrap; font-size: 13px; }
 .scene-tag.ok { border-color: var(--ok); color: var(--ok); }
 .scene-tag.no { border-color: var(--no); color: var(--no); }
+.scene-tag.leave { border-color: var(--wait); color: var(--wait); }
 
 .panel { position: absolute; top: 12px; right: 12px; width: 330px; max-height: calc(100% - 24px); overflow: auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; backdrop-filter: blur(6px); }

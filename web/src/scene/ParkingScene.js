@@ -323,12 +323,16 @@ export default class ParkingScene {
   }
 
   // ================= cars =================
+  // same seed (e.g. the plate) -> always the same colour
+  colorFor(seed) {
+    const s = String(seed ?? this.colorIndex++)
+    return CAR_COLORS[[...s].reduce((a, ch) => a + ch.charCodeAt(0), 0) % CAR_COLORS.length]
+  }
+
   makeCar(seed, plate) {
     const M = this.materials
     const g = new THREE.Group()
-    const s = String(seed || this.colorIndex++)
-    const color = CAR_COLORS[[...s].reduce((a, ch) => a + ch.charCodeAt(0), 0) % CAR_COLORS.length]
-    const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, metalness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 })
+    const paint = new THREE.MeshPhysicalMaterial({ color: this.colorFor(seed), roughness: 0.35, metalness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 })
     const W = 0.98
 
     // body: a side profile (length along x, height along y) extruded to the car's width
@@ -363,7 +367,8 @@ export default class ParkingScene {
     })
 
     this.scene.add(g)
-    const car = { g, path: [], wait: 0, speed: 4.5, pending: false, bornAt: performance.now() }
+    // byCard: came in through the gate with a card -> it also drives out when it leaves
+    const car = { g, paint, path: [], wait: 0, speed: 4.5, pending: false, byCard: false, bornAt: performance.now() }
     if (plate) this.addPlate(car, plate) // only the signed-in user's own car gets a readable plate
     this.cars.push(car)
     return car
@@ -382,10 +387,25 @@ export default class ParkingScene {
     car.g.add(back)
   }
 
+  // after a page reload while my car is still finding a spot: show it waiting just inside the gate
+  showWaiting(plate) {
+    if (this.cars.some((c) => c.pending)) return
+    const car = this.makeCar(plate, plate)
+    car.g.position.set(INSIDE_X, 0, ROAD_Z)
+    car.g.rotation.y = Math.PI / 2
+    car.pending = true
+    car.byCard = true
+    car.bornAt = performance.now() + 90000 // don't send it away while Node-RED still says "finding a spot"
+  }
+
   // after a page reload: show my plate on the car that is parked in my spot
   markMine(spot, plate) {
+    this.mine = spot && plate ? { spot, plate } : null // remembered for cars placed later
     const slot = this.slots[spot]
-    if (slot && slot.car && plate) this.addPlate(slot.car, plate)
+    if (!slot || !slot.car || !plate) return
+    this.addPlate(slot.car, plate)
+    slot.car.paint.color.set(this.colorFor(plate)) // my car always has my colour
+    slot.car.byCard = true
   }
 
   removeCar(car) {
@@ -412,6 +432,15 @@ export default class ParkingScene {
   }
 
   placeParked(slot, plate) {
+    // my own spot (known from Node-RED): my colour, my plate
+    if (this.mine && this.mine.spot === slot.id) {
+      const car = this.makeCar(this.mine.plate, this.mine.plate)
+      car.byCard = true
+      car.g.position.set(slot.x, 0, slot.z + 0.15)
+      car.g.rotation.y = Math.PI
+      slot.car = car
+      return car
+    }
     const car = this.makeCar(slot.id, plate)
     car.g.position.set(slot.x, 0, slot.z + 0.15)
     car.g.rotation.y = Math.PI
@@ -460,22 +489,19 @@ export default class ParkingScene {
     }
 
     if (status === 'occupied' && !slot.car) {
-      // use the car that just came through the gate, or one coming from the entrance
-      let car = this.cars.find((c) => c.pending)
-      if (!car) {
-        car = this.makeCar()
-        car.g.position.set(INSIDE_X, 0, ROAD_Z)
-        car.g.rotation.y = Math.PI / 2
-      }
-      this.driveIntoSlot(car, slot)
+      // only a car that came in with a card drives into the spot;
+      // any other car the sensor sees just appears there
+      const car = this.cars.find((c) => c.pending)
+      if (car) this.driveIntoSlot(car, slot)
+      else this.placeParked(slot)
     } else if (status !== 'occupied' && before === 'occupied' && slot.car) {
       const car = slot.car
       slot.car = null
-      if (car.path.length) { // it never finished parking: just remove it
+      if (!car.byCard) { // nobody tapped a card for this car: it just disappears
         this.removeCar(car)
         return null
       }
-      // the car backs out and leaves through the exit on the right
+      // the car backs out (or turns round if it had not finished parking) and leaves on the right
       car.speed = 3.5
       car.path = [{ x: slot.x, z: ROAD_Z - 0.6 }, { x: slot.x + 1.2, z: ROAD_Z }, { x: EXIT_X + 10, z: ROAD_Z, act: () => this.removeCar(car) }]
       return car // so the page can put a label on it
@@ -508,18 +534,21 @@ export default class ParkingScene {
       // busy or catching up: no animation, only the result
       if (result === 'opened') {
         this.setGate(true)
-        const slot = opts.spot && this.slots[opts.spot]
-        if (slot && !slot.car) {
-          slot.reservedUntil = performance.now() + 60000
-          this.placeParked(slot, opts.plate)
-        }
+        // no drive animation, but the car is there: waiting just inside the gate for its spot
+        const car = this.makeCar(opts.seed, opts.plate)
+        car.g.position.set(INSIDE_X, 0, ROAD_Z)
+        car.g.rotation.y = Math.PI / 2
+        car.pending = true
+        car.byCard = true
       }
       return
     }
     if (result === 'opened') {
       this.setGate(true)
+      // the card's car comes up the road, passes the reader and the open barrier
       const car = this.makeCar(opts.seed, opts.plate)
-      car.g.position.set(READER_X - 1.2, 0, ROAD_Z)
+      car.byCard = true
+      car.g.position.set(READER_X - 4, 0, ROAD_Z)
       car.g.rotation.y = Math.PI / 2
       this.showTag(car, opts.text || 'Access granted', opts.kind || 'ok')
       const slot = opts.spot && this.slots[opts.spot]
@@ -558,14 +587,14 @@ export default class ParkingScene {
     this.readerTimer = setTimeout(() => this.readerLight.material.emissive.set(0x000000), 700)
   }
 
-  showTag(car, text, kind) {
+  showTag(car, text, kind, ms = 2800) {
     this.tagCar = car
     this.tagEl.hidden = !car
     if (!car) return
     this.tagEl.textContent = text
     this.tagEl.className = 'scene-tag ' + (kind || '')
     clearTimeout(this.tagTimer)
-    this.tagTimer = setTimeout(() => this.tagCar === car && this.showTag(null), 2800)
+    this.tagTimer = setTimeout(() => this.tagCar === car && this.showTag(null), ms)
   }
 
   // ================= camera controls (drag = rotate, wheel/pinch = zoom) =================
