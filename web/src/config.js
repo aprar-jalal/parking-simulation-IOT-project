@@ -2,7 +2,8 @@
 
 // Mosquitto's WebSocket listener (see mosquitto-local.conf: "listener 9001 / protocol websockets").
 // Browsers cannot speak plain MQTT on 1883, only MQTT over WebSockets.
-export const MQTT_URL = 'ws://localhost:9001'
+// Same computer that serves this page: localhost on the laptop, the laptop's IP on a phone.
+export const MQTT_URL = `ws://${window.location.hostname}:9001`
 
 // Same topics the ESP32 publishes to
 export const TOPIC_BASE = 'najah/parking/A'

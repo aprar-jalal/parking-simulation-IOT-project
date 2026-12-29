@@ -3,3 +3,11 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Node-RED: encrypted passwords and automatic backups stay on this computer
+flows_cred.json
+.flows.json.backup
+.flows_cred.json.backup
+
+# Wi-Fi password, broker IP, API keys
+src/secrets.h

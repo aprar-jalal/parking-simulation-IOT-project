@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import useApi from '../hooks/useApi'
 import { apiCall } from '../auth/AuthContext'
+import { cardCode, codeColor } from '../cardColor'
 
 const date = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '–')
 
@@ -50,6 +51,7 @@ export default function UsersPage() {
                   <td><span className={'tag ' + (u.status === 'approved' ? 'ok' : u.status === 'rejected' ? 'no' : 'wait')}>{u.status}</span></td>
                   <td className="mono">{u.car_plate || '–'}</td>
                   <td>
+                    {u.rfid_uid && <i className="swatch" style={{ background: codeColor(cardCode(u.rfid_uid)) }} title="Colour of this card's car in the 3D lot" />}
                     {u.role === 'admin' ? <span className="mu">–</span> : (
                       <input className="cardin mono" value={cards[u.id] ?? u.rfid_uid ?? ''} placeholder="01:02:03:04"
                         onChange={(e) => setCards({ ...cards, [u.id]: e.target.value })} aria-label={`Card UID of ${u.full_name}`} />

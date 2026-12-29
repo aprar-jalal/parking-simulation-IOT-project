@@ -8,12 +8,19 @@ const LAST = 21
 
 /**
  * Small traffic analysis on the Live page.
- * Uses how full the lot usually is at each hour (last 30 days)
- * and the hour the visitor is looking at the site right now.
+ * First the spots that are free right now (free = null when the sensors are offline),
+ * then how full the lot usually is at each hour (last 30 days).
  */
-function suggest(rows, nowHour) {
+function suggest(rows, nowHour, free, total) {
   const byHour = Object.fromEntries((rows || []).filter((r) => r.samples > 0).map((r) => [r.hour, r.pct]))
-  if (!Object.keys(byHour).length) return { text: 'Not enough history yet. Suggestions appear after a few days of use.', kind: '' }
+
+  if (nowHour < FIRST || nowHour > LAST) {
+    const morning = Object.entries(byHour).filter(([h]) => h >= 7 && h <= 10).sort((a, b) => a[1] - b[1])[0]
+    const day = nowHour < FIRST ? 'This morning' : 'Tomorrow' // after midnight the next morning is today
+    return morning
+      ? { text: `The lot is closed for the night. ${day}, ${hh(+morning[0])} is usually the easiest (${morning[1]}% full).`, kind: '', hour: +morning[0] }
+      : { text: 'The lot is quiet at night.', kind: '' }
+  }
 
   const now = byHour[nowHour]
   // the next 5 hours (today only) that have history
@@ -21,21 +28,28 @@ function suggest(rows, nowHour) {
   for (let h = nowHour + 1; h <= Math.min(LAST, nowHour + 5); h++) if (byHour[h] != null) next.push({ h, pct: byHour[h] })
   const best = next.reduce((a, x) => (!a || x.pct < a.pct ? x : a), null)
 
-  if (nowHour < FIRST || nowHour > LAST) {
-    const morning = Object.entries(byHour).filter(([h]) => h >= 7 && h <= 10).sort((a, b) => a[1] - b[1])[0]
-    return morning
-      ? { text: `The lot is closed for the night. Tomorrow, ${hh(+morning[0])} is usually the easiest (${morning[1]}% full).`, kind: '', hour: +morning[0] }
-      : { text: 'The lot is quiet at night.', kind: '' }
+  // what the sensors see now is worth more than the average
+  if (free > 0) {
+    const hurry = now > 50 ? ` It is usually ${now}% full at this hour, so don't wait too long.` : ''
+    return { text: `Good time to come now: ${free} of ${total} spots free.${hurry}`, kind: 'ok', hour: nowHour }
   }
-  if (now != null && now <= 50) return { text: `Good time to come now: usually only ${now}% full at ${hh(nowHour)}.`, kind: 'ok', hour: nowHour }
-  if (best && (now == null || best.pct <= now - 10)) {
-    return { text: `Busy now${now != null ? ` (usually ${now}% full)` : ''}. Come at ${hh(best.h)}: usually only ${best.pct}% full.`, kind: 'wait', hour: best.h }
+  if (free === 0) {
+    return best && best.pct < 85
+      ? { text: `Full right now. ${hh(best.h)} is usually easier (${best.pct}% full).`, kind: 'wait', hour: best.h }
+      : { text: 'Full right now. Expect to wait for a spot.', kind: 'no' }
   }
-  return { text: `Busy for the next hours${now != null ? `, around ${now}% full` : ''}. Expect to wait for a spot.`, kind: 'no', hour: null }
+
+  // sensors offline: only the history is left
+  if (now == null) return { text: 'Not enough history yet. Suggestions appear after a few days of use.', kind: '' }
+  if (now <= 50) return { text: `Usually a good time to come: only ${now}% full at ${hh(nowHour)}.`, kind: 'ok', hour: nowHour }
+  if (best && best.pct <= now - 10) {
+    return { text: `Usually busy now (${now}% full). Come at ${hh(best.h)}: usually only ${best.pct}% full.`, kind: 'wait', hour: best.h }
+  }
+  return { text: `Usually busy for the next hours, around ${now}% full. Expect to wait for a spot.`, kind: 'no' }
 }
 
-export default function BestTime() {
-  const { data, error } = useApi('/api/web/busyness?days=30', 5 * 60000)
+export default function BestTime({ free, total }) {
+  const { data, error, loading } = useApi('/api/web/busyness?days=30', 5 * 60000)
   const [nowHour, setNowHour] = useState(() => new Date().getHours())
   useEffect(() => {
     const t = setInterval(() => setNowHour(new Date().getHours()), 60000)
@@ -44,7 +58,7 @@ export default function BestTime() {
 
   if (error) return <p className="err small">{error}</p>
   const rows = (data || []).filter((r) => r.hour >= FIRST && r.hour <= LAST)
-  const tip = suggest(data, nowHour)
+  const tip = loading ? { text: 'Loading…', kind: '' } : suggest(data, nowHour, free, total)
 
   return (
     <div className="besttime">

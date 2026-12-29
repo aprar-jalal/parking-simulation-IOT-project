@@ -50,9 +50,17 @@ export default function useParkingLive(onEvent, myCard) {
     client.on('connect', () => {
       connectedAt = Date.now()
       setState((s) => ({ ...s, connected: true }))
-      client.subscribe(TOPIC_BASE + '/#') // P1, P2, gate, device
+      // P1, P2, gate, device. "+" = one level only: not gate/request and gate/decision,
+      // those are between the ESP32 and Node-RED and come before the gate really opens
+      client.subscribe(TOPIC_BASE + '/+')
     })
-    client.on('close', () => setState((s) => ({ ...s, connected: false })))
+    client.on('close', () => setState((s) => ({
+      ...s,
+      connected: false,
+      device: 'unknown', // we can't know until the broker tells us again
+      // keep the last status, but it may change while we are away: forget since when
+      spots: Object.fromEntries(Object.entries(s.spots).map(([id, x]) => [id, { ...x, ts: null }])),
+    })))
 
     client.on('message', (topic, buf, packet) => {
       const key = topic.split('/').pop() // "P1", "gate", "device"
@@ -73,7 +81,11 @@ export default function useParkingLive(onEvent, myCard) {
       setState((s) => {
         const next = { ...s }
         if (SPOTS.includes(key)) {
-          next.spots = { ...s.spots, [key]: { status: word, distance: data ? data.distance : null, ts: now } }
+          // ts = when the spot changed. The ESP32 repeats the same status after a reconnect: keep the old time.
+          // A retained message is old, so its time is unknown here (the page takes it from the database).
+          const old = s.spots[key]
+          const ts = old.status === word ? old.ts : retained ? null : now
+          next.spots = { ...s.spots, [key]: { status: word, distance: data ? data.distance : null, ts } }
         } else if (key === 'gate') {
           next.gate = { result: word, mine, ts: now }
         } else if (key === 'device') {

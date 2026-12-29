@@ -1,6 +1,7 @@
 // Smart University Parking System - ESP32 (Wokwi for VS Code + PlatformIO)
 // Sensors (HC-SR04) + LEDs + RFID gate (MFRC522 + servo)
-// MQTT -> local Mosquitto broker on the laptop (host.wokwi.internal)
+// MQTT -> local Mosquitto broker on the laptop
+// Two builds (see platformio.ini):  env:real = the real ESP32,  env:esp32dev = Wokwi (-DWOKWI)
 // ThingSpeak -> backup / history
 
 #include <Arduino.h>
@@ -11,18 +12,25 @@
 #include <MFRC522.h>
 #include <ESP32Servo.h>
 
-// ---------- Wi-Fi ----------
+// ---------- Wi-Fi, broker address, ThingSpeak key ----------
+// The real values are in src/secrets.h, which is NOT uploaded to GitHub.
+#include "secrets.h"
+#ifdef WOKWI
 const char *WIFI_SSID = "Wokwi-GUEST";
 const char *WIFI_PASS = "";
+const char *MQTT_HOST = "host.wokwi.internal"; // the computer running Wokwi
+#else
+const char *WIFI_SSID = SECRET_WIFI_SSID; // the phone hotspot
+const char *WIFI_PASS = SECRET_WIFI_PASS;
+const char *MQTT_HOST = SECRET_MQTT_HOST; // the laptop's IP on that hotspot
+#endif
 
 // ---------- ThingSpeak (backup) ----------
-const char *THINGSPEAK_API_KEY = "WR92VEX7EDWYAD1W";
+const char *THINGSPEAK_API_KEY = SECRET_THINGSPEAK_KEY;
 const unsigned long SEND_INTERVAL_MS = 20000;
 unsigned long lastSendTime = 0;
 
 // ---------- MQTT (local Mosquitto on the laptop) ----------
-// host.wokwi.internal = the computer running Wokwi for VS Code
-const char *MQTT_HOST = "host.wokwi.internal";
 const int MQTT_PORT = 1883;
 const char *TOPIC_BASE = "najah/parking/A";
 const char *DEVICE_TOPIC = "najah/parking/A/device";
@@ -45,20 +53,24 @@ PubSubClient mqttClient(wifiClient);
 MFRC522 rfid(RFID_SS, RFID_RST);
 
 // Fallback list, only used when the server does not answer (Node-RED off)
-const int NUM_ALLOWED = 1;
-const char *ALLOWED_CARDS[NUM_ALLOWED] = {"01:02:03:04"};
+const int NUM_ALLOWED = 3;
+const char *ALLOWED_CARDS[NUM_ALLOWED] = {
+    "01:02:03:04", // Wokwi's simulated card
+    "10:6A:81:5C", // real card 1
+    "0E:28:45:07", // real card 2
+};
 
 // ---------- Gate (servo) ----------
 const int SERVO_PIN = 13;
 const int GATE_CLOSED = 0;                    // arm down
 const int GATE_OPEN = 90;                     // arm up
-const unsigned long GATE_OPEN_TIME_MS = 3000; // stay open 3 seconds
+const unsigned long GATE_OPEN_TIME_MS = 5000; // stay open 5 seconds
 
 Servo gateServo;
 bool gateIsOpen = false;
 unsigned long gateOpenedAt = 0;
 
-String waitingUid = "";     // card we asked the server about
+String waitingUid = ""; // card we asked the server about
 unsigned long askedAt = 0;
 
 // ---------- Parking spots ----------
@@ -66,10 +78,20 @@ const int NUM_SPOTS = 2;
 const char *SPOT_IDS[NUM_SPOTS] = {"P1", "P2"};
 const int TRIG_PINS[NUM_SPOTS] = {19, 5};
 const int ECHO_PINS[NUM_SPOTS] = {21, 18};
+#ifdef WOKWI
 const int RED_PINS[NUM_SPOTS] = {25, 32};
 const int GREEN_PINS[NUM_SPOTS] = {26, 33};
+#else
+// real board: the LEDs' red and green legs ended up the other way round, so swap in code
+const int RED_PINS[NUM_SPOTS] = {26, 33};
+const int GREEN_PINS[NUM_SPOTS] = {25, 32};
+#endif
 
-const float OCCUPIED_MAX = 100.0;              // 100 cm or less = car
+#ifdef WOKWI
+const float OCCUPIED_MAX = 100.0; // Wokwi: 100 cm or less = car
+#else
+const float OCCUPIED_MAX = 10.0; // real model: 10 cm or less = car (calibrate this!)
+#endif
 const unsigned long SENSOR_INTERVAL_MS = 1500; // read the spots every 1.5 s
 unsigned long lastSensorRead = 0;
 
@@ -78,47 +100,118 @@ const char *lastStatus[NUM_SPOTS] = {"unknown", "unknown"};
 const char *publishedStatus[NUM_SPOTS] = {"", ""};
 
 // ================= Wi-Fi + MQTT =================
-void connectWiFi()
+// Explain why the router said no (printed when Wi-Fi drops or refuses us)
+void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
 {
-  Serial.print("Connecting to Wi-Fi");
-  WiFi.begin(WIFI_SSID, WIFI_PASS, 6);
-  while (WiFi.status() != WL_CONNECTED)
-  {
-    delay(250);
-    Serial.print(".");
-  }
-  Serial.println();
-  Serial.print("Connected! IP address: ");
-  Serial.println(WiFi.localIP());
+  if (event != ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+    return;
+  int r = info.wifi_sta_disconnected.reason;
+  Serial.printf("\nWi-Fi refused/dropped, reason %d: ", r);
+  if (r == 201)
+    Serial.println("network name not found (wrong SSID, or it is 5 GHz only)");
+  else if (r == 15 || r == 202 || r == 204 || r == 2)
+    Serial.println("wrong password (or the router uses WPA3 only)");
+  else if (r == 208 || r == 209 || r == 36)
+    Serial.println("router thinks the ESP32 is still connected from before (PMF). Unplug the ESP32 for 2 minutes, or restart the router");
+  else if (r == 210 || r == 211)
+    Serial.println("router security not supported (set the router to WPA2-PSK / AES)");
+  else if (r == 203 || r == 17 || r == 5)
+    Serial.println("router refused the ESP32 (MAC filter, too many devices, or security mode)");
+  else
+    Serial.println("see the reason code list");
 }
 
-void connectMQTT()
+// List the 2.4 GHz networks the ESP32 can see, with their security type
+void scanNetworks()
 {
-  while (!mqttClient.connected())
+  Serial.println("Networks the ESP32 can see:");
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n; i++)
   {
-    String clientId = "najah-parking-esp32-" + String(random(0xffff), HEX);
-    Serial.print("Connecting to MQTT broker ");
-    Serial.print(MQTT_HOST);
-    Serial.print(" as ");
-    Serial.println(clientId);
+    Serial.printf("  %-24s  %4d dBm  ch %2d  security %d\n",
+                  WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), (int)WiFi.channel(i), (int)WiFi.encryptionType(i));
+  }
+  WiFi.scanDelete();
+}
 
-    if (mqttClient.connect(clientId.c_str(), DEVICE_TOPIC, 1, true, "offline"))
+// ---- Wi-Fi and MQTT never block the parking ----
+// The sensors, LEDs and gate keep working while Wi-Fi or the broker is down
+// (cards are then checked with the local list). We just retry in the background.
+bool wifiWasConnected = false;
+unsigned long lastWiFiTry = 0;
+int wifiTries = 0;
+
+void startWiFi()
+{
+  Serial.print("Connecting to Wi-Fi \"");
+  Serial.print(WIFI_SSID);
+  Serial.println("\" (the parking works meanwhile)");
+#ifdef WOKWI
+  WiFi.begin(WIFI_SSID, WIFI_PASS, 6); // Wokwi's Wi-Fi is on channel 6
+#else
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm); // keep the radio's current bursts small (see setup)
+#endif
+  lastWiFiTry = millis();
+  wifiTries++;
+}
+
+void keepWiFi()
+{
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    if (!wifiWasConnected)
     {
-      Serial.println("MQTT connected!");
-      mqttClient.publish(DEVICE_TOPIC, "online", true);
-      mqttClient.subscribe(DECISION_TOPIC); // answers from the server about cards
-      for (int i = 0; i < NUM_SPOTS; i++)
-      {
-        publishedStatus[i] = ""; // resend all spots after reconnect
-      }
+      wifiWasConnected = true;
+      wifiTries = 0;
+      Serial.print("Wi-Fi connected! IP address: ");
+      Serial.println(WiFi.localIP());
     }
-    else
+    return;
+  }
+  if (wifiWasConnected)
+  {
+    wifiWasConnected = false;
+    Serial.println("Wi-Fi LOST - parking keeps working offline, retrying...");
+  }
+  if (millis() - lastWiFiTry >= 30000) // try again every 30 s (gives the router time to forget us)
+  {
+    if (wifiTries == 1)
+      scanNetworks(); // once, to show what the ESP32 sees
+    WiFi.disconnect();
+    startWiFi();
+  }
+}
+
+unsigned long lastMqttTry = 0;
+
+void keepMQTT()
+{
+  if (WiFi.status() != WL_CONNECTED || mqttClient.connected())
+    return;
+  if (lastMqttTry != 0 && millis() - lastMqttTry < 10000) // one try every 10 s
+    return;
+  lastMqttTry = millis();
+
+  String clientId = "najah-parking-esp32-" + String(random(0xffff), HEX);
+  Serial.print("Connecting to MQTT broker ");
+  Serial.println(MQTT_HOST);
+  if (mqttClient.connect(clientId.c_str(), DEVICE_TOPIC, 1, true, "offline"))
+  {
+    Serial.println("MQTT connected!");
+    mqttClient.publish(DEVICE_TOPIC, "online", true);
+    mqttClient.subscribe(DECISION_TOPIC); // answers from the server about cards
+    for (int i = 0; i < NUM_SPOTS; i++)
     {
-      Serial.print("MQTT failed, state = ");
-      Serial.print(mqttClient.state());
-      Serial.println(". Retrying in 2 seconds");
-      delay(2000);
+      publishedStatus[i] = ""; // resend all spots after reconnect
     }
+    mqttClient.publish(GATE_TOPIC, gateIsOpen ? "{\"result\":\"opened\"}" : "{\"result\":\"closed\"}");
+  }
+  else
+  {
+    Serial.print("MQTT failed, state = ");
+    Serial.print(mqttClient.state());
+    Serial.println(" (is the broker running? firewall? right IP in secrets.h?) - retry in 10 s");
   }
 }
 
@@ -140,7 +233,7 @@ bool publishSpot(int i, const char *status, float distance)
 }
 
 // ================= Sensors + LEDs =================
-float readDistanceCm(int trigPin, int echoPin)
+float readOnceCm(int trigPin, int echoPin)
 {
   digitalWrite(trigPin, LOW);
   delayMicroseconds(2);
@@ -156,10 +249,21 @@ float readDistanceCm(int trigPin, int echoPin)
   return duration * 0.0343 / 2;
 }
 
+// 3 readings, keep the middle one: one bad echo can't flip the LED
+float readDistanceCm(int trigPin, int echoPin)
+{
+  float a = readOnceCm(trigPin, echoPin);
+  delay(20);
+  float b = readOnceCm(trigPin, echoPin);
+  delay(20);
+  float c = readOnceCm(trigPin, echoPin);
+  return max(min(a, b), min(max(a, b), c));
+}
+
 const char *getStatus(float distance)
 {
   if (distance < 0)
-    return "unknown";
+    return "free"; // no echo = nothing close under the sensor -> spot is free (green)
   if (distance <= OCCUPIED_MAX)
     return "occupied";
   return "free";
@@ -261,9 +365,25 @@ void publishGate(const char *result, String uid = "")
   Serial.print("MQTT gate = ");
   Serial.println(json);
 }
+// Move the arm slowly (2 degrees every 15 ms). A sudden jump pulls a burst of
+// current from USB that can reset the real board.
+int gateAngle = GATE_CLOSED;
+void moveGate(int target)
+{
+  int step = (target > gateAngle) ? 2 : -2;
+  while (abs(target - gateAngle) > 2)
+  {
+    gateAngle += step;
+    gateServo.write(gateAngle);
+    delay(15);
+  }
+  gateAngle = target;
+  gateServo.write(target);
+}
+
 void openGate(String uid)
 {
-  gateServo.write(GATE_OPEN);
+  moveGate(GATE_OPEN);
   gateIsOpen = true;
   gateOpenedAt = millis();
   Serial.println("Gate OPEN");
@@ -272,7 +392,7 @@ void openGate(String uid)
 
 void closeGate()
 {
-  gateServo.write(GATE_CLOSED);
+  moveGate(GATE_CLOSED);
   gateIsOpen = false;
   Serial.println("Gate CLOSED");
   publishGate("closed");
@@ -426,30 +546,34 @@ void setup()
 
   SPI.begin(RFID_SCK, RFID_MISO, RFID_MOSI, RFID_SS);
   rfid.PCD_Init();
+  rfid.PCD_SetAntennaGain(rfid.RxGain_max); // strongest antenna: reads cards from further away
   Serial.println("RFID reader ready");
 
   gateServo.attach(SERVO_PIN);
   gateServo.write(GATE_CLOSED);
   Serial.println("Gate ready (closed)");
 
-  connectWiFi();
+  delay(500); // let the servo settle before the Wi-Fi radio starts (both pull current)
+  WiFi.mode(WIFI_STA);
+#ifndef WOKWI
+  // Full Wi-Fi power pulls ~400 mA bursts. Over USB with the servo, sensors and RFID
+  // on the same 5 V, that dips the voltage and resets the board ("Brownout").
+  // Lower power is plenty for a router in the same house.
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+#endif
+  WiFi.onEvent(onWiFiEvent);
   mqttClient.setServer(MQTT_HOST, MQTT_PORT);
   mqttClient.setCallback(onMqttMessage);
-  connectMQTT();
-  publishGate("closed");
+  mqttClient.setSocketTimeout(3);
+  startWiFi(); // does not wait: loop() keeps the parking running
 }
 
 void loop()
 {
-  if (WiFi.status() != WL_CONNECTED)
-  {
-    connectWiFi();
-  }
-  if (!mqttClient.connected())
-  {
-    connectMQTT();
-  }
-  mqttClient.loop();
+  keepWiFi();
+  keepMQTT();
+  if (mqttClient.connected())
+    mqttClient.loop();
 
   // 1) Read the spots every 1.5 s
   if (millis() - lastSensorRead >= SENSOR_INTERVAL_MS || lastSensorRead == 0)

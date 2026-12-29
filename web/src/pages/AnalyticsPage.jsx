@@ -35,8 +35,15 @@ function buildInsights(s, hours, spots) {
 
   const busy = known.filter((h) => h.pct >= FULL)
   if (busy.length) {
-    out.push({ tone: 'bad', title: `Near capacity ${hh(busy[0].hour)}–${hh(busy[busy.length - 1].hour + 1)}`,
-      text: `The lot is on average ${Math.max(...busy.map((h) => h.pct))}% full in this window. Drivers arriving then risk finding no space: consider reserved staff spots or more capacity.` })
+    // hours next to each other become one window: 8, 9, 16 -> 08:00–10:00 and 16:00–17:00
+    const windows = []
+    for (const { hour } of busy) {
+      const last = windows[windows.length - 1]
+      if (last && last.end === hour) last.end = hour + 1
+      else windows.push({ start: hour, end: hour + 1 })
+    }
+    out.push({ tone: 'bad', title: `Near capacity ${windows.map((w) => `${hh(w.start)}–${hh(w.end)}`).join(' and ')}`,
+      text: `The lot is on average ${Math.max(...busy.map((h) => h.pct))}% full at the busiest of these hours. Drivers arriving then risk finding no space: consider reserved staff spots or more capacity.` })
   } else if (peak) {
     out.push({ tone: 'ok', title: 'Capacity is enough',
       text: `Even at the busiest hour (${span(peak.hour)}) the lot is only ${peak.pct}% full on average.` })
@@ -111,7 +118,9 @@ export default function AnalyticsPage() {
   const known = hours.filter((h) => h.samples > 0)
   const peak = known.reduce((a, h) => (!a || h.pct > a.pct ? h : a), null)
   const spotRows = spots.data || []
-  const insights = buildInsights(s, hours, spotRows)
+  // the findings combine three APIs: wait until all of them belong to the chosen period
+  const waiting = summary.loading || busyness.loading || spots.loading
+  const insights = waiting ? [] : buildInsights(s, hours, spotRows)
   const total = s ? s.entered + s.turned_away + s.unknown_cards : 0
   const share = (n) => (total ? Math.round((100 * n) / total) : 0)
 
@@ -134,13 +143,13 @@ export default function AnalyticsPage() {
       <div className="kpis">
         <Kpi label="Average occupancy" value={s ? `${s.occupancy_pct}%` : '–'} hint={`of ${s?.spots ?? '–'} spots in use`}
           tone={s?.occupancy_pct >= FULL ? 'bad' : ''} />
-        <Kpi label="Peak demand" value={peak ? span(peak.hour) : '–'} hint={peak ? `${peak.pct}% full on average` : 'not enough data'} tone="accent" />
+        <Kpi label="Peak demand" value={peak ? span(peak.hour) : '–'} hint={peak ? `${peak.pct}% full on average` : busyness.loading ? '–' : 'not enough data'} tone="accent" />
         <Kpi label="Turnover" value={s ? s.turnover : '–'} hint="cars per spot per day" />
         <Kpi label="Average stay" value={stayText(s?.avg_stay_min)} hint="per parked car" />
         <Kpi label="Lost demand" value={s?.lost_demand_pct != null ? `${s.lost_demand_pct}%` : '–'} hint="valid cards refused, lot full"
-          tone={s?.lost_demand_pct >= 5 ? 'warn' : 'good'} />
-        <Kpi label="Sensor uptime" value={s ? `${s.uptime_pct}%` : '–'} hint={s?.open_failures ? `${s.open_failures} open failure(s)` : 'ESP32 online'}
-          tone={s && (s.uptime_pct < 99 || s.open_failures) ? 'bad' : 'good'} />
+          tone={s?.lost_demand_pct == null ? '' : s.lost_demand_pct >= 5 ? 'warn' : 'good'} />
+        <Kpi label="Sensor uptime" value={s ? `${s.uptime_pct}%` : '–'} hint={!s ? '–' : s.open_failures ? `${s.open_failures} open failure(s)` : 'no open failures'}
+          tone={!s ? '' : s.uptime_pct < 99 || s.open_failures ? 'bad' : 'good'} />
       </div>
 
       <div className="agrid">
@@ -162,7 +171,7 @@ export default function AnalyticsPage() {
           </div>
         </Panel>
 
-        <Panel title="What the data says" sub="findings and suggestions" className="tall" state={summary}>
+        <Panel title="What the data says" sub="findings and suggestions" className="tall" state={{ error: summary.error, loading: waiting, data: null }}>
           <ul className="insights">
             {insights.map((i) => (
               <li key={i.title} className={i.tone}>
@@ -192,7 +201,7 @@ export default function AnalyticsPage() {
           )}
         </Panel>
 
-        <Panel title="Gate outcomes" sub={`${total} card taps`} state={summary}>
+        <Panel title="Gate outcomes" sub={s ? `${total} card taps` : ''} state={summary}>
           <div className="stack" aria-hidden="true">
             <i style={{ width: `${share(s?.entered)}%`, background: '#37d67a' }} />
             <i style={{ width: `${share(s?.turned_away)}%`, background: '#f2b84b' }} />
@@ -213,7 +222,7 @@ export default function AnalyticsPage() {
                 <b>{r.pct ?? 0}%</b>
               </div>
             ))}
-            {!spotRows.length && <p className="mu">No data in this period.</p>}
+            {!spotRows.length && !spots.loading && <p className="mu">No data in this period.</p>}
           </div>
         </Panel>
       </div>

@@ -1,22 +1,33 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { API_BASE } from '../config'
 
+const OFFLINE = 'Cannot reach Node-RED. Is it running?'
+
 /**
  * Small helper for the Node-RED API.
  * The session lives in an httpOnly cookie ("sid"), so the browser sends it by itself:
  * our JavaScript never sees or stores the session id.
  */
 export async function apiCall(path, body) {
-  const res = await fetch(API_BASE + path, {
-    method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    credentials: 'include',
-  })
+  let res
+  try {
+    res = await fetch(API_BASE + path, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'include',
+    })
+  } catch {
+    throw new Error(OFFLINE) // the website itself is not reachable
+  }
   const isJson = (res.headers.get('content-type') || '').includes('json')
   const data = isJson ? await res.json() : {}
   if (res.status === 401 && !path.includes('/auth/')) window.dispatchEvent(new Event('auth:expired'))
-  if (!res.ok) throw new Error(data.error || (isJson ? `HTTP ${res.status}` : `No API at ${path.split('?')[0]} (import node-red-website-api.json and Deploy)`))
+  if (!isJson) {
+    // Node-RED always answers JSON. 5xx without JSON = Vite could not reach Node-RED; anything else = the flow is missing
+    throw new Error(res.status >= 500 ? OFFLINE : `No API at ${path.split('?')[0]} (import node-red-website-api.json and Deploy)`)
+  }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
   return data
 }
 

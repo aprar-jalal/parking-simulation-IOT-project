@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 import { SPOTS } from '../config'
+import { codeColor } from '../cardColor'
 
 // Plain three.js, kept outside React: React tells the scene WHAT happened
 // (setSpot, gateEvent ...), the scene decides HOW to show and animate it.
 
 const STATUS_COLOR = { free: 0x37d67a, occupied: 0xff5a4d, unknown: 0xf2b84b }
-const CAR_COLORS = [0xf2f2f2, 0xb8bec6, 0x2b2f36, 0x9e1b1b, 0x1f4e8c, 0x6b7076, 0x0f3d2e, 0xc9b28d]
 const ROAD_Z = 2.4 // cars drive along this line
 const GATE_X = -8.6 // barrier position
 const READER_X = -10.2 // where a car stops to tap the card
@@ -14,6 +14,7 @@ const EXIT_X = 12 // cars leave the lot on the right (one-way lot)
 const SLOT_Z = -1.3
 const FIRST_SLOT_X = -4.6
 const SLOT_STEP = 2.8
+const FIND_SPOT_MS = 120000 // time to find a spot after the gate, same 2 minutes as Node-RED
 
 // ---------- small procedural textures (no image files needed) ----------
 function noiseTexture(base, spread, dots, size = 256, repeat = 8) {
@@ -76,7 +77,7 @@ export default class ParkingScene {
     this.slots = {}
     this.gateOpen = false
     this.tagCar = null
-    this.colorIndex = 0
+    this.owners = {} // spot -> colour code of the card that parked there (from Node-RED)
 
     // ---------- renderer ----------
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -323,16 +324,11 @@ export default class ParkingScene {
   }
 
   // ================= cars =================
-  // same seed (e.g. the plate) -> always the same colour
-  colorFor(seed) {
-    const s = String(seed ?? this.colorIndex++)
-    return CAR_COLORS[[...s].reduce((a, ch) => a + ch.charCodeAt(0), 0) % CAR_COLORS.length]
-  }
-
-  makeCar(seed, plate) {
+  // code: colour code of the card (see cardColor.js), null = no card known
+  makeCar(code, plate) {
     const M = this.materials
     const g = new THREE.Group()
-    const paint = new THREE.MeshPhysicalMaterial({ color: this.colorFor(seed), roughness: 0.35, metalness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 })
+    const paint = new THREE.MeshPhysicalMaterial({ color: codeColor(code), roughness: 0.35, metalness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 })
     const W = 0.98
 
     // body: a side profile (length along x, height along y) extruded to the car's width
@@ -388,34 +384,62 @@ export default class ParkingScene {
   }
 
   // after a page reload while my car is still finding a spot: show it waiting just inside the gate
-  showWaiting(plate) {
-    if (this.cars.some((c) => c.pending)) return
-    const car = this.makeCar(plate, plate)
+  showWaiting(plate, code) {
+    if (this.cars.some((c) => c.plate === plate)) return // my car is already in the scene: never draw it twice
+    const car = this.makeCar(code, plate)
     car.g.position.set(INSIDE_X, 0, ROAD_Z)
     car.g.rotation.y = Math.PI / 2
     car.pending = true
     car.byCard = true
-    car.bornAt = performance.now() + 90000 // don't send it away while Node-RED still says "finding a spot"
   }
 
   // after a page reload: show my plate on the car that is parked in my spot
-  markMine(spot, plate) {
-    this.mine = spot && plate ? { spot, plate } : null // remembered for cars placed later
+  markMine(spot, plate, code) {
+    this.mine = spot && plate ? { spot, plate, code } : null // remembered for cars placed later
     const slot = this.slots[spot]
     if (!slot || !slot.car || !plate) return
     this.addPlate(slot.car, plate)
-    slot.car.paint.color.set(this.colorFor(plate)) // my car always has my colour
+    // a car that drove in through the gate keeps the colour it came with;
+    // only a car placed by the sensor (page reload) still has to get my colour
+    if (!slot.car.byCard) slot.car.paint.color.set(codeColor(code))
     slot.car.byCard = true
+  }
+
+  // who is parked where, as Node-RED knows it: { P1: colour code or null }. Same colours for every user.
+  setOwners(owners) {
+    for (const [id, code] of Object.entries(owners)) {
+      const slot = this.slots[id]
+      if (!slot || code == null) continue
+      this.owners[id] = code
+      if (!slot.car) continue
+      slot.car.paint.color.set(codeColor(code))
+      slot.car.byCard = true
+    }
+  }
+
+  // three.js does not clean up by itself: give shapes, materials and textures back to the graphics card
+  free(root, keep = new Set()) {
+    root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose()
+      if (o.isLight) o.dispose()
+      for (const m of o.material ? [o.material].flat() : []) {
+        if (keep.has(m)) continue
+        if (m.map) m.map.dispose()
+        m.dispose()
+      }
+    })
   }
 
   removeCar(car) {
     this.scene.remove(car.g)
+    this.free(car.g, new Set(Object.values(this.materials))) // the other cars still use the shared materials
     this.cars = this.cars.filter((c) => c !== car)
     if (this.tagCar === car) this.showTag(null)
   }
 
   driveIntoSlot(car, slot) {
     car.pending = false
+    car.leftSlot = null
     slot.car = car
     car.speed = 3.5
     car.path = [
@@ -431,21 +455,38 @@ export default class ParkingScene {
     return this.cars.filter((c) => c.path.length > 0).length
   }
 
-  placeParked(slot, plate) {
+  placeParked(slot) {
     // my own spot (known from Node-RED): my colour, my plate
     if (this.mine && this.mine.spot === slot.id) {
-      const car = this.makeCar(this.mine.plate, this.mine.plate)
+      const car = this.makeCar(this.mine.code, this.mine.plate)
       car.byCard = true
       car.g.position.set(slot.x, 0, slot.z + 0.15)
       car.g.rotation.y = Math.PI
       slot.car = car
       return car
     }
-    const car = this.makeCar(slot.id, plate)
+    const code = this.owners[slot.id] ?? null
+    const car = this.makeCar(code)
+    car.byCard = code != null
     car.g.position.set(slot.x, 0, slot.z + 0.15)
     car.g.rotation.y = Math.PI
     slot.car = car
     return car
+  }
+
+  // the bay, the sensor light and its cone show the status (yellow = we don't know)
+  paintSlot(slot) {
+    const color = (!this.stale && STATUS_COLOR[slot.status]) || STATUS_COLOR.unknown
+    slot.glow.material.color.set(color)
+    slot.cone.material.color.set(color)
+    slot.led.material.color.set(color)
+    slot.led.material.emissive.set(color)
+  }
+
+  /** Sensors or broker offline: the cars stay where they were last seen, but no bay is shown as free or occupied. */
+  setStale(stale) {
+    this.stale = stale
+    for (const slot of Object.values(this.slots)) this.paintSlot(slot)
   }
 
   /**
@@ -457,11 +498,8 @@ export default class ParkingScene {
     if (!slot) return null
     const before = slot.status
     slot.status = status
-    const color = STATUS_COLOR[status] ?? STATUS_COLOR.unknown
-    slot.glow.material.color.set(color)
-    slot.cone.material.color.set(color)
-    slot.led.material.color.set(color)
-    slot.led.material.emissive.set(color)
+    this.paintSlot(slot)
+    if (status !== 'occupied') delete this.owners[id] // the next car is somebody else's
 
     // a busy lot: don't queue up animations, show what is true now
     if (this.movingCars() >= 3) instant = true
@@ -469,6 +507,9 @@ export default class ParkingScene {
     if (instant) {
       slot.reservedUntil = 0
       if (status === 'occupied') {
+        // the car waiting inside takes the spot (not when the page just opened: then we don't know whose car it is)
+        const waiting = before === 'free' && !slot.car && this.cars.find((c) => c.pending)
+        if (waiting) { waiting.pending = false; slot.car = waiting }
         if (!slot.car) this.placeParked(slot)
         else { // a car still on its way in: put it in place
           slot.car.path = []
@@ -492,7 +533,12 @@ export default class ParkingScene {
       // only a car that came in with a card drives into the spot;
       // any other car the sensor sees just appears there
       const car = this.cars.find((c) => c.pending)
-      if (car) this.driveIntoSlot(car, slot)
+        // the sensor lost the car for a moment (free -> occupied): the same car comes back, not a new one
+        || this.cars.find((c) => c.leftSlot === slot.id)
+      if (car) {
+        if (car.leftSlot && this.tagCar === car) this.showTag(null) // no "goodbye", it stays
+        this.driveIntoSlot(car, slot)
+      }
       else this.placeParked(slot)
     } else if (status !== 'occupied' && before === 'occupied' && slot.car) {
       const car = slot.car
@@ -503,15 +549,22 @@ export default class ParkingScene {
       }
       // the car backs out (or turns round if it had not finished parking) and leaves on the right
       car.speed = 3.5
+      car.leftSlot = slot.id
       car.path = [{ x: slot.x, z: ROAD_Z - 0.6 }, { x: slot.x + 1.2, z: ROAD_Z }, { x: EXIT_X + 10, z: ROAD_Z, act: () => this.removeCar(car) }]
       return car // so the page can put a label on it
     }
     return null
   }
 
-  /** Jump straight to the real state: parked cars where spots are occupied, no cars on the road. */
+  /** Jump straight to the real state: parked cars where spots are occupied, no driving cars (a car finding a spot waits inside). */
   snap(spots) {
     for (const car of [...this.cars]) {
+      if (car.pending) {
+        car.path = []
+        car.g.position.set(INSIDE_X, 0, ROAD_Z)
+        car.g.rotation.y = Math.PI / 2
+        continue
+      }
       const parked = Object.values(this.slots).some((sl) => sl.car === car && !car.path.length)
       if (!parked) {
         for (const sl of Object.values(this.slots)) if (sl.car === car) sl.car = null
@@ -524,18 +577,23 @@ export default class ParkingScene {
 
   /**
    * result: opened | denied | full | closed
-   * opts.seed: anything stable for the car colour (never shown)
+   * opts.code: colour code of the card
    * opts.text / opts.kind: what the label above the car says
    */
   gateEvent(result, opts = {}) {
     if (result === 'closed') return this.setGate(false)
     this.blinkReader()
+    // Node-RED may have told us "you are inside" a moment before the gate opened, so my car can already
+    // be waiting inside (showWaiting). Replace it: one card = one car.
+    if (result === 'opened' && opts.plate) {
+      this.cars.filter((c) => c.pending && c.plate === opts.plate).forEach((c) => this.removeCar(c))
+    }
     if (opts.instant || this.movingCars() >= 3) {
       // busy or catching up: no animation, only the result
       if (result === 'opened') {
         this.setGate(true)
         // no drive animation, but the car is there: waiting just inside the gate for its spot
-        const car = this.makeCar(opts.seed, opts.plate)
+        const car = this.makeCar(opts.code, opts.plate)
         car.g.position.set(INSIDE_X, 0, ROAD_Z)
         car.g.rotation.y = Math.PI / 2
         car.pending = true
@@ -546,7 +604,7 @@ export default class ParkingScene {
     if (result === 'opened') {
       this.setGate(true)
       // the card's car comes up the road, passes the reader and the open barrier
-      const car = this.makeCar(opts.seed, opts.plate)
+      const car = this.makeCar(opts.code, opts.plate)
       car.byCard = true
       car.g.position.set(READER_X - 4, 0, ROAD_Z)
       car.g.rotation.y = Math.PI / 2
@@ -564,7 +622,7 @@ export default class ParkingScene {
       }
     } else {
       // denied (unknown card) or full: drive up, get refused, drive away
-      const car = this.makeCar(opts.seed, opts.plate)
+      const car = this.makeCar(opts.code, opts.plate)
       car.g.position.set(READER_X - 5, 0, ROAD_Z)
       car.g.rotation.y = Math.PI / 2
       car.path = [
@@ -673,8 +731,8 @@ export default class ParkingScene {
       }
     }
     for (const car of [...this.cars]) {
-      // a car that came in but no sensor reported it within 30 s leaves again
-      if (car.pending && !car.path.length && now - car.bornAt > 30000) {
+      // a car that came in but no sensor reported it within 2 minutes leaves again
+      if (car.pending && !car.path.length && now - car.bornAt > FIND_SPOT_MS) {
         car.pending = false
         car.path = [{ x: EXIT_X + 10, z: ROAD_Z, act: () => this.removeCar(car) }]
       }
@@ -717,7 +775,9 @@ export default class ParkingScene {
     el.removeEventListener('pointerup', this.onUp)
     el.removeEventListener('pointercancel', this.onUp)
     el.removeEventListener('wheel', this.onWheel)
+    this.free(this.scene)
     this.renderer.dispose()
+    this.renderer.forceContextLoss() // browsers allow only a few 3D pages at once
     el.remove()
     this.tagEl.remove()
   }

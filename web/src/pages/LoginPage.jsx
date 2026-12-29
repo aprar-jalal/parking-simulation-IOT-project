@@ -25,7 +25,7 @@ export default function LoginPage() {
           : { kind: 'ok', text: 'Account created. An admin must approve it before you can sign in.' })
       }
     } catch (err) {
-      setMsg({ kind: 'err', text: err.message === 'Failed to fetch' ? 'Cannot reach Node-RED' : err.message })
+      setMsg({ kind: 'err', text: err.message })
     } finally {
       setBusy(false)
     }
