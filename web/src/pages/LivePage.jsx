@@ -179,7 +179,7 @@ export default function LivePage() {
           {SPOTS.map((id) => (
             <div key={id} className={'spot ' + live.spots[id].status}>
               <b>{id}</b>
-              <span className="st">{live.spots[id].status}{stale && live.spots[id].status !== 'unknown' ? ' (last known)' : ''}</span>
+              <span className="st">{!stale && live.spots[id].seen && live.spots[id].status === 'unknown' ? 'sensor fault' : live.spots[id].status}{stale && live.spots[id].status !== 'unknown' ? ' (last known)' : ''}</span>
               <span className="mu">{spotSince(id) ? `since ${since(spotSince(id))}` : '–'}</span>
             </div>
           ))}
@@ -199,7 +199,7 @@ export default function LivePage() {
           <span>{gate ? gate[1] : 'Waiting for a card at the reader.'}</span>
         </div>
 
-        <BestTime free={stale ? null : free} total={SPOTS.length} />
+        <BestTime free={stale || (!free && SPOTS.some((id) => live.spots[id].status === 'unknown')) ? null : free} total={SPOTS.length} />
 
         {/* read again after my gate tap, and when Node-RED says I parked or left */}
         <MyActivity refreshKey={`${activityTick} ${myCar.inside} ${myCar.confirmed} ${myCar.spot}`} />

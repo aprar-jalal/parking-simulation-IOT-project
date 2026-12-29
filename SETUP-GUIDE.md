@@ -1,5 +1,7 @@
 # Smart Parking — Setup Guide
 
+> This guide covers the simulator and Node-RED only. The complete steps (database, website, real board) are in `README.md`.
+
 Everything you need to install, and the steps to run the project.
 
 ---
@@ -128,7 +130,7 @@ python subscriber.py
 
 ### Step 5 — Run the simulation
 1. Open VS Code → **File → Open Folder** → `Documents\smart-parking-wokwi`
-2. Build: press `Ctrl + Alt + B` and wait for `[SUCCESS]`
+2. Select **env:esp32dev** in the status bar, then build: press `Ctrl + Alt + B` and wait for `[SUCCESS]`
 3. Simulate: press `F1` → **Wokwi: Start Simulator**
 
 ---
@@ -139,7 +141,7 @@ python subscriber.py
 |---|---|
 | Move a sensor slider below 100 cm | Spot becomes **Occupied**, LED red |
 | Move a sensor slider above 100 cm | Spot becomes **Free**, LED green |
-| Click the RFID reader → **Blue card** → **Tap**, with a free spot | Gate **Open**, closes after 3 s |
+| Click the RFID reader → **Blue card** → **Tap**, with a free spot | Gate **Open**, closes after 5 s |
 | Blue card when both spots are occupied | Gate stays **Closed** (parking full) |
 | Any other card | Gate stays **Closed** (access denied) |
 

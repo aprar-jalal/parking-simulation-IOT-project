@@ -85,7 +85,7 @@ export default function useParkingLive(onEvent, myCard) {
           // A retained message is old, so its time is unknown here (the page takes it from the database).
           const old = s.spots[key]
           const ts = old.status === word ? old.ts : retained ? null : now
-          next.spots = { ...s.spots, [key]: { status: word, distance: data ? data.distance : null, ts } }
+          next.spots = { ...s.spots, [key]: { status: word, distance: data ? data.distance : null, ts, seen: true } }
         } else if (key === 'gate') {
           next.gate = { result: word, mine, ts: now }
         } else if (key === 'device') {

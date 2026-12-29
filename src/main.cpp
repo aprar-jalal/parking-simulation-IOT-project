@@ -233,20 +233,36 @@ bool publishSpot(int i, const char *status, float distance)
 }
 
 // ================= Sensors + LEDs =================
+const float NO_ECHO = -1;       // the sensor answered, but nothing is in range
+const float SENSOR_FAULT = -2;  // the sensor did not answer at all (unplugged or broken)
+
 float readOnceCm(int trigPin, int echoPin)
 {
+  if (digitalRead(echoPin) == HIGH)
+    return NO_ECHO; // still busy with the previous echo, so the sensor is alive
+
   digitalWrite(trigPin, LOW);
   delayMicroseconds(2);
   digitalWrite(trigPin, HIGH);
   delayMicroseconds(10);
   digitalWrite(trigPin, LOW);
 
-  unsigned long duration = pulseIn(echoPin, HIGH, 30000);
-  if (duration == 0)
+  // A working HC-SR04 always raises ECHO about 0.5 ms after the trigger, even when nothing is
+  // in range. If ECHO never goes HIGH, the sensor is unplugged, has no power or is broken.
+  unsigned long t0 = micros();
+  while (digitalRead(echoPin) == LOW)
   {
-    return -1; // no echo
+    if (micros() - t0 > 10000)
+      return SENSOR_FAULT;
   }
-  return duration * 0.0343 / 2;
+  // ECHO is HIGH: measure how long it stays HIGH
+  unsigned long start = micros();
+  while (digitalRead(echoPin) == HIGH)
+  {
+    if (micros() - start > 30000)
+      return NO_ECHO;
+  }
+  return (micros() - start) * 0.0343 / 2;
 }
 
 // 3 readings, keep the middle one: one bad echo can't flip the LED
@@ -262,6 +278,8 @@ float readDistanceCm(int trigPin, int echoPin)
 
 const char *getStatus(float distance)
 {
+  if (distance == SENSOR_FAULT)
+    return "unknown"; // broken sensor: never call the spot free
   if (distance < 0)
     return "free"; // no echo = nothing close under the sensor -> spot is free (green)
   if (distance <= OCCUPIED_MAX)
@@ -538,7 +556,7 @@ void setup()
   for (int i = 0; i < NUM_SPOTS; i++)
   {
     pinMode(TRIG_PINS[i], OUTPUT);
-    pinMode(ECHO_PINS[i], INPUT);
+    pinMode(ECHO_PINS[i], INPUT_PULLDOWN); // a loose ECHO wire reads LOW, not random values
     pinMode(RED_PINS[i], OUTPUT);
     pinMode(GREEN_PINS[i], OUTPUT);
   }
@@ -597,7 +615,7 @@ void loop()
     decideLocally(uid);
   }
 
-  // 3) Close the gate 3 s after it opened
+  // 3) Close the gate when its open time is over
   if (gateIsOpen && millis() - gateOpenedAt >= GATE_OPEN_TIME_MS)
   {
     closeGate();

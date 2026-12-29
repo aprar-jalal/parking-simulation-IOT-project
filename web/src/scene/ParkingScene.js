@@ -499,7 +499,7 @@ export default class ParkingScene {
     const before = slot.status
     slot.status = status
     this.paintSlot(slot)
-    if (status !== 'occupied') delete this.owners[id] // the next car is somebody else's
+    if (status === 'free') delete this.owners[id] // the next car is somebody else's
 
     // a busy lot: don't queue up animations, show what is true now
     if (this.movingCars() >= 3) instant = true
@@ -516,7 +516,7 @@ export default class ParkingScene {
           slot.car.g.position.set(slot.x, 0, slot.z + 0.15)
           slot.car.g.rotation.y = Math.PI
         }
-      } else if (slot.car) {
+      } else if (status === 'free' && slot.car) { // unknown = sensor fault: the car stays where it was
         this.removeCar(slot.car)
         slot.car = null
       }
@@ -540,7 +540,7 @@ export default class ParkingScene {
         this.driveIntoSlot(car, slot)
       }
       else this.placeParked(slot)
-    } else if (status !== 'occupied' && before === 'occupied' && slot.car) {
+    } else if (status === 'free' && slot.car) {
       const car = slot.car
       slot.car = null
       if (!car.byCard) { // nobody tapped a card for this car: it just disappears
